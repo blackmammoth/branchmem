@@ -1,0 +1,218 @@
+{
+  "name": "branchmem",
+  "displayName": "branchmem: Branch Memory",
+  "description": "Sidebar for branchmem. Shows the notes, todos, commits and stashes of the branch you're on.",
+  "version": "0.5.2",
+  "publisher": "blackmammoth",
+  "license": "MIT",
+  "author": "Haile",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/blackmammoth/branchmem"
+  },
+  "homepage": "https://github.com/blackmammoth/branchmem",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "notes",
+    "branch",
+    "journal",
+    "decision log"
+  ],
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "branchmem",
+          "title": "Branch Memory",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "branchmem": [
+        {
+          "id": "branchmem.memory",
+          "name": "Branch Memory",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "branchmem.memory",
+        "contents": "You're on the branchmem branch. That's only where the notes are stored, there is nothing to do here. Switch back to one of your own branches to see its notes.\n[Switch Branch](command:git.checkout)",
+        "when": "branchmem.onNotesBranch"
+      },
+      {
+        "view": "branchmem.memory",
+        "contents": "No notes on this branch yet.\n[Add a note](command:branchmem.addNote)\nCommits and stashes appear here automatically.",
+        "when": "branchmem.ready && !branchmem.todosOnly"
+      },
+      {
+        "view": "branchmem.memory",
+        "contents": "No todos on this branch.\n[Add a todo](command:branchmem.addTodo)\n[Show everything](command:branchmem.showAll)",
+        "when": "branchmem.ready && branchmem.todosOnly"
+      },
+      {
+        "view": "branchmem.memory",
+        "contents": "branchmem's bm command wasn't found.\n[Install branchmem](https://github.com/blackmammoth/branchmem#install)\nAlready installed? Set its path in [Settings](command:workbench.action.openSettings?%22branchmem.path%22).",
+        "when": "branchmem.missing"
+      }
+    ],
+    "commands": [
+      {
+        "command": "branchmem.addNote",
+        "title": "Add Note",
+        "category": "Branch Memory",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "branchmem.addTodo",
+        "title": "Add Todo",
+        "category": "Branch Memory",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "branchmem.attachClipboard",
+        "title": "Attach Screenshot from Clipboard",
+        "category": "Branch Memory",
+        "icon": "$(device-camera)"
+      },
+      {
+        "command": "branchmem.showTodos",
+        "title": "Show Only Todos",
+        "category": "Branch Memory",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "branchmem.showAll",
+        "title": "Show Everything",
+        "category": "Branch Memory",
+        "icon": "$(filter-filled)"
+      },
+      {
+        "command": "branchmem.refresh",
+        "title": "Refresh",
+        "category": "Branch Memory",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "branchmem.openFile",
+        "title": "Open Notes File",
+        "category": "Branch Memory",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "branchmem.open",
+        "title": "Open",
+        "category": "Branch Memory"
+      },
+      {
+        "command": "branchmem.toggleTodo",
+        "title": "Toggle Done",
+        "category": "Branch Memory",
+        "icon": "$(check)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "branchmem.addNote",
+          "when": "view == branchmem.memory",
+          "group": "navigation@1"
+        },
+        {
+          "command": "branchmem.addTodo",
+          "when": "view == branchmem.memory",
+          "group": "navigation@2"
+        },
+        {
+          "command": "branchmem.attachClipboard",
+          "when": "view == branchmem.memory",
+          "group": "navigation@3"
+        },
+        {
+          "command": "branchmem.showTodos",
+          "when": "view == branchmem.memory && !branchmem.todosOnly",
+          "group": "navigation@4"
+        },
+        {
+          "command": "branchmem.showAll",
+          "when": "view == branchmem.memory && branchmem.todosOnly",
+          "group": "navigation@4"
+        },
+        {
+          "command": "branchmem.refresh",
+          "when": "view == branchmem.memory",
+          "group": "navigation@5"
+        },
+        {
+          "command": "branchmem.openFile",
+          "when": "view == branchmem.memory",
+          "group": "2_file"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "branchmem.toggleTodo",
+          "when": "view == branchmem.memory && viewItem =~ /^todo/",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "branchmem.open",
+          "when": "false"
+        },
+        {
+          "command": "branchmem.toggleTodo",
+          "when": "false"
+        },
+        {
+          "command": "branchmem.showTodos",
+          "when": "!branchmem.todosOnly"
+        },
+        {
+          "command": "branchmem.showAll",
+          "when": "branchmem.todosOnly"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Branch Memory",
+      "properties": {
+        "branchmem.path": {
+          "type": "string",
+          "default": "bm",
+          "description": "Path to the bm command, if it isn't on your PATH."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "package": "npx --yes @vscode/vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}

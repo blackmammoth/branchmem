@@ -1,0 +1,522 @@
+import * as vscode from "vscode";
+import { execFile } from "child_process";
+import { promises as fs, watch as fsWatch, FSWatcher } from "fs";
+import * as path from "path";
+import { randomUUID } from "crypto";
+
+// just the parts of the builtin git extension's API that we use
+
+interface GitRepository {
+  rootUri: vscode.Uri;
+  state: { HEAD?: { name?: string; commit?: string }; onDidChange: vscode.Event<void> };
+}
+interface GitAPI {
+  repositories: GitRepository[];
+  onDidOpenRepository: vscode.Event<GitRepository>;
+  getRepository(uri: vscode.Uri): GitRepository | null;
+  openRepository?(root: vscode.Uri): Promise<GitRepository | null>;
+  toGitUri(uri: vscode.Uri, ref: string): vscode.Uri;
+}
+
+// what "bm view --json" prints
+
+interface Entry {
+  kind: "note" | "todo" | "commit" | "stash" | "image" | "file";
+  text: string;
+  time?: string;
+  ai?: boolean;
+  done?: boolean;
+  hash?: string;
+  path?: string;
+  line: number;
+}
+interface BranchMemory {
+  branch: string;
+  file: string;
+  entries: Entry[];
+}
+
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+function run(file: string, args: string[], cwd: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) {
+        const msg = (stderr || "").toString().trim().replace(/^✗ /, "");
+        reject(Object.assign(new Error(msg || err.message), { code: (err as NodeJS.ErrnoException).code }));
+      } else {
+        resolve(stdout.toString());
+      }
+    });
+  });
+}
+
+class Memory {
+  private bmPath = "bm";
+  constructor(private git: GitAPI) {}
+
+  configure() {
+    this.bmPath = vscode.workspace.getConfiguration("branchmem").get<string>("path") || "bm";
+  }
+
+  repo(): GitRepository | undefined {
+    const doc = vscode.window.activeTextEditor?.document;
+    if (doc && doc.uri.scheme === "file") {
+      const r = this.git.getRepository(doc.uri);
+      if (r) return r;
+    }
+    return this.git.repositories[0];
+  }
+
+  async bm(args: string[]): Promise<string> {
+    const repo = this.repo();
+    if (!repo) throw new Error("Open a folder with a git repository first.");
+    try {
+      return await run(this.bmPath, args, repo.rootUri.fsPath);
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (process.platform === "win32" && this.bmPath === "bm" && (code === "ENOENT" || code === "EINVAL")) {
+        return run("bm.exe", args, repo.rootUri.fsPath);
+      }
+      throw e;
+    }
+  }
+
+  gitRun(args: string[]): Promise<string> {
+    const repo = this.repo();
+    if (!repo) return Promise.reject(new Error("No git repository."));
+    return run("git", args, repo.rootUri.fsPath);
+  }
+
+  async load(): Promise<BranchMemory | undefined> {
+    const repo = this.repo();
+    const branch = repo?.state.HEAD?.name;
+    if (!repo || !branch) return undefined;
+    return JSON.parse(await this.bm(["view", branch, "--json"])) as BranchMemory;
+  }
+
+  toGitUri(uri: vscode.Uri, ref: string) {
+    return this.git.toGitUri(uri, ref);
+  }
+}
+
+type Node = { day: string; index: number; entries: Entry[] } | { entry: Entry };
+
+const ICONS: Record<Entry["kind"], string> = {
+  note: "note",
+  todo: "circle-large-outline",
+  commit: "git-commit",
+  stash: "archive",
+  image: "file-media",
+  file: "file",
+};
+
+function dayLabel(d: Date): string {
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const same = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (same(d, today)) return "Today";
+  if (same(d, yesterday)) return "Yesterday";
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+}
+
+function timeLabel(d: Date): string {
+  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase();
+}
+
+class MemoryTree implements vscode.TreeDataProvider<Node> {
+  private changed = new vscode.EventEmitter<Node | undefined>();
+  readonly onDidChangeTreeData = this.changed.event;
+  current?: BranchMemory;
+  onLoad: (branch: string | undefined) => void = () => {};
+  todosOnly = false;
+  private timer?: NodeJS.Timeout;
+
+  constructor(private memory: Memory) {}
+
+  refresh() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.changed.fire(undefined), 150);
+  }
+
+  async getChildren(node?: Node): Promise<Node[]> {
+    if (node) return "day" in node ? node.entries.map((entry) => ({ entry })) : [];
+    // the notes branch has no notes of its own, show the hint instead
+    const head = this.memory.repo()?.state.HEAD?.name;
+    if (head === NOTES_BRANCH) {
+      setContext({ ready: false, missing: false, onNotesBranch: true });
+      this.current = undefined;
+      this.onLoad(head);
+      return [];
+    }
+    let mem: BranchMemory | undefined;
+    try {
+      mem = await this.memory.load();
+      setContext({ ready: true, missing: false, onNotesBranch: false });
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      setContext({ ready: false, missing: code === "ENOENT" || code === "EINVAL", onNotesBranch: false });
+      if (code !== "ENOENT" && code !== "EINVAL") vscode.window.setStatusBarMessage("Branch Memory: " + (e as Error).message, 5000);
+      this.current = undefined;
+      return [];
+    }
+    this.current = mem;
+    this.onLoad(this.memory.repo()?.state.HEAD?.name);
+    if (!mem || mem.entries.length === 0) return [];
+    const entries = this.todosOnly ? mem.entries.filter((e) => e.kind === "todo") : mem.entries;
+    // newest first, grouped by day. Entries without a date go with the one above.
+    const groups: { day: string; index: number; entries: Entry[] }[] = [];
+    let day = "";
+    for (const entry of [...entries].reverse()) {
+      if (entry.time) day = dayLabel(new Date(entry.time));
+      const label = day || "Notes";
+      if (!groups.length || groups[groups.length - 1].day !== label) groups.push({ day: label, index: groups.length, entries: [] });
+      groups[groups.length - 1].entries.push(entry);
+    }
+    return groups;
+  }
+
+  getTreeItem(node: Node): vscode.TreeItem {
+    // Without ids VS Code makes up new handles on every refresh, and a click on
+    // a row from just before the refresh reaches the command as undefined.
+    const branch = this.current?.branch ?? "";
+    if ("day" in node) {
+      const item = new vscode.TreeItem(node.day, vscode.TreeItemCollapsibleState.Expanded);
+      item.id = `day:${branch}:${node.index}:${node.day}`; // the same day can come up twice if the file was edited by hand
+      item.contextValue = "day";
+      return item;
+    }
+    const e = node.entry;
+    const first = e.text.split("\n")[0] || (e.kind === "stash" ? "stash" : "");
+    const item = new vscode.TreeItem((e.ai ? "✨ " : "") + first);
+    item.id = `entry:${branch}:${e.line}`; // lines don't move, notes only get appended
+    const when = e.time ? timeLabel(new Date(e.time)) : "";
+    item.description = [e.hash, when].filter(Boolean).join(" · ");
+    item.iconPath = new vscode.ThemeIcon(e.kind === "todo" && e.done ? "pass-filled" : ICONS[e.kind]);
+    item.contextValue = e.kind === "todo" ? (e.done ? "todo-done" : "todo") : e.kind;
+    const tip = new vscode.MarkdownString();
+    if (e.time) tip.appendMarkdown(`*${new Date(e.time).toLocaleString()}*\n\n`);
+    if (e.hash) tip.appendMarkdown(`\`${e.hash}\` `);
+    tip.appendText(e.text);
+    if (e.ai) tip.appendMarkdown("\n\n_Written by an AI agent_");
+    item.tooltip = tip;
+    item.command = { command: "branchmem.open", title: "Open", arguments: [e] };
+    return item;
+  }
+}
+
+// where "bm track" keeps the notes
+const NOTES_BRANCH = "branchmem";
+
+type ViewState = { ready: boolean; missing: boolean; onNotesBranch: boolean };
+let setContext = (_: ViewState) => {};
+
+async function openDiff(memory: Memory, e: Entry) {
+  const repo = memory.repo();
+  if (!repo || !e.hash) return;
+  const title = `${e.kind === "stash" ? "stash " : ""}${e.hash} ${e.text}`.trim();
+  return openCommit(memory, repo.rootUri, e.hash, title);
+}
+
+// openCommit opens everything a commit changed in one multi-file diff,
+// compared to its first parent. Works for stashes too.
+async function openCommit(memory: Memory, root: vscode.Uri, hash: string, title: string) {
+  const git = (args: string[]) => run("git", args, root.fsPath);
+  let full: string;
+  try {
+    full = (await git(["rev-parse", "--verify", "-q", `${hash}^{commit}`])).trim();
+  } catch {
+    vscode.window.showWarningMessage(`${hash.slice(0, 7)} no longer exists in this repo.`);
+    return;
+  }
+  let base = EMPTY_TREE;
+  try {
+    base = (await git(["rev-parse", "--verify", "-q", `${full}^1`])).trim();
+  } catch {
+    /* root commit, nothing to compare against */
+  }
+  const raw = await git(["diff", "--name-status", "-z", "-M", "--no-ext-diff", base, full]);
+  const f = raw.split("\0").filter((s, i, a) => s !== "" || i < a.length - 1);
+  const resources: [vscode.Uri, vscode.Uri, vscode.Uri][] = [];
+  for (let i = 0; i < f.length; ) {
+    const status = f[i];
+    if (!status) {
+      i++;
+      continue;
+    }
+    const renamed = status[0] === "R" || status[0] === "C";
+    const before = f[i + 1];
+    const after = renamed ? f[i + 2] : f[i + 1];
+    i += renamed ? 3 : 2;
+    if (!before || !after) break;
+    const afterUri = vscode.Uri.joinPath(root, after);
+    const beforeUri = vscode.Uri.joinPath(root, before);
+    resources.push([afterUri, memory.toGitUri(beforeUri, base), memory.toGitUri(afterUri, full)]);
+  }
+  if (!resources.length) {
+    vscode.window.showInformationMessage(`${hash.slice(0, 7)} has no file changes.`);
+    return;
+  }
+  try {
+    await vscode.commands.executeCommand("vscode.changes", title, resources);
+  } catch {
+    for (const [uri, left, right] of resources) {
+      await vscode.commands.executeCommand("vscode.diff", left, right, `${vscode.workspace.asRelativePath(uri)} (${hash.slice(0, 7)})`);
+    }
+  }
+}
+
+// Diffs asked for from the terminal.
+//
+// The multi-file diff view can't be opened from the command line, so "bm view"
+// drops a request file into <git dir>/branchmem/cache/requests and waits a
+// moment for an extension to claim it by renaming it. If nobody does, bm opens
+// plain diff tabs itself. Requests carry BRANCHMEM_WINDOW, which we set for
+// this window's terminals, so the diff opens in the window bm was run from.
+
+interface DiffRequest {
+  repo: string;
+  hash: string;
+  window?: string;
+  time?: number;
+}
+
+class DiffRequests {
+  private watchers = new Map<string, FSWatcher>();
+  private waiting = new Set<string>();
+
+  constructor(
+    private memory: Memory,
+    private git: GitAPI,
+    private windowId: string,
+    private log: vscode.LogOutputChannel
+  ) {}
+
+  async watchRepo(repo: GitRepository) {
+    const root = repo.rootUri.fsPath;
+    let common: string;
+    try {
+      common = (await run("git", ["rev-parse", "--git-common-dir"], root)).trim();
+    } catch {
+      return;
+    }
+    if (!path.isAbsolute(common)) common = path.join(root, common);
+    const dir = path.join(common, "branchmem", "cache", "requests");
+    if (this.watchers.has(dir)) return;
+    try {
+      await fs.mkdir(dir, { recursive: true });
+      this.watchers.set(dir, fsWatch(dir, () => this.scan(dir)));
+      this.log.info(`Watching ${dir}`);
+    } catch (e) {
+      this.log.warn(`Can't watch ${dir}: ${(e as Error).message}`);
+      return;
+    }
+    this.scan(dir);
+  }
+
+  private async scan(dir: string) {
+    const names = await fs.readdir(dir).catch(() => [] as string[]);
+    for (const name of names) {
+      if (name.endsWith(".json")) this.consider(path.join(dir, name));
+    }
+  }
+
+  private async consider(file: string) {
+    if (this.waiting.has(file)) return;
+    let req: DiffRequest;
+    try {
+      req = JSON.parse(await fs.readFile(file, "utf8"));
+    } catch {
+      return; // someone else got it, or bm gave up
+    }
+    if (req.window && req.window !== this.windowId) {
+      // it's for another window, only take it if that one doesn't
+      this.waiting.add(file);
+      setTimeout(() => {
+        this.waiting.delete(file);
+        this.claim(file, req);
+      }, 400);
+      return;
+    }
+    this.claim(file, req);
+  }
+
+  private async claim(file: string, req: DiffRequest) {
+    try {
+      await fs.rename(file, file + ".taken");
+    } catch {
+      return; // lost the race
+    }
+    fs.unlink(file + ".taken").catch(() => {});
+    if (!req.repo || !/^[0-9a-f]{4,64}$/i.test(req.hash || "")) return;
+    if (req.time && Date.now() - req.time > 10_000) return; // stale
+    this.log.info(`Opening ${req.hash.slice(0, 7)} in ${req.repo}`);
+    const root = vscode.Uri.file(req.repo);
+    // git: uris only work for repos the git extension has opened
+    if (!this.git.getRepository(root) && this.git.openRepository) await this.git.openRepository(root);
+    let title = req.hash.slice(0, 7);
+    try {
+      title = (await run("git", ["log", "-1", "--format=%h %s", req.hash], req.repo)).trim();
+    } catch {
+      /* openCommit complains if the commit is gone */
+    }
+    try {
+      await openCommit(this.memory, root, req.hash, title);
+    } catch (e) {
+      this.log.error(`Couldn't open ${req.hash.slice(0, 7)}: ${(e as Error).message}`);
+      vscode.window.showErrorMessage(`Branch Memory: couldn't open ${req.hash.slice(0, 7)}.`);
+    }
+  }
+
+  dispose() {
+    for (const w of this.watchers.values()) w.close();
+    this.watchers.clear();
+  }
+}
+
+async function openEntry(memory: Memory, tree: MemoryTree, e: Entry) {
+  if (e.kind === "commit" || e.kind === "stash") return openDiff(memory, e);
+  if ((e.kind === "image" || e.kind === "file") && e.path) {
+    return vscode.commands.executeCommand("vscode.open", vscode.Uri.file(e.path));
+  }
+  const file = tree.current?.file;
+  if (!file) return;
+  const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+  const pos = new vscode.Position(e.line, 0);
+  await vscode.window.showTextDocument(doc, { selection: new vscode.Range(pos, pos), preview: true });
+}
+
+async function toggleTodo(tree: MemoryTree, view: vscode.TreeView<Node>, arg?: Node | Entry) {
+  // normally we get the clicked row, fall back to the selection just in case
+  const node = arg ?? view.selection[0];
+  if (!node || "day" in node) return;
+  const e = "entry" in node ? node.entry : node;
+  const file = tree.current?.file;
+  if (!file || e.kind !== "todo") return;
+  const text = await fs.readFile(file, "utf8");
+  const lines = text.split("\n");
+  const line = lines[e.line] ?? "";
+  const next = line.replace(/^- \[( |x|X)\]/, (_m, mark: string) => (mark === " " ? "- [x]" : "- [ ]"));
+  if (next === line) return;
+  lines[e.line] = next;
+  await fs.writeFile(file, lines.join("\n"), "utf8");
+  tree.refresh();
+}
+
+async function add(memory: Memory, tree: MemoryTree, kind: "note" | "todo") {
+  const branch = memory.repo()?.state.HEAD?.name;
+  if (!branch) {
+    vscode.window.showWarningMessage("Switch to a branch first: notes belong to a branch.");
+    return;
+  }
+  const text = await vscode.window.showInputBox({
+    title: kind === "note" ? `Note for ${branch}` : `Todo for ${branch}`,
+    prompt: kind === "note" ? "What did you decide, try or learn, and why?" : "What needs doing later?",
+    ignoreFocusOut: true,
+  });
+  if (!text?.trim()) return;
+  try {
+    await memory.bm([kind, text.trim()]);
+    vscode.window.setStatusBarMessage(`$(check) ${kind === "note" ? "Note" : "Todo"} added to ${branch}`, 3000);
+  } catch (e) {
+    vscode.window.showErrorMessage((e as Error).message);
+  }
+  tree.refresh();
+}
+
+async function attachClipboard(memory: Memory, tree: MemoryTree) {
+  const caption = await vscode.window.showInputBox({
+    title: "Attach the clipboard image",
+    prompt: "Caption (optional)",
+    ignoreFocusOut: true,
+  });
+  if (caption === undefined) return;
+  const args = ["attach", "--clipboard"];
+  if (caption.trim()) args.push(caption.trim());
+  try {
+    await memory.bm(args);
+    vscode.window.setStatusBarMessage("$(check) Screenshot attached", 3000);
+  } catch (e) {
+    vscode.window.showErrorMessage((e as Error).message);
+  }
+  tree.refresh();
+}
+
+export async function activate(ctx: vscode.ExtensionContext) {
+  const ext = vscode.extensions.getExtension("vscode.git");
+  if (!ext) return;
+  const gitExt = ext.isActive ? ext.exports : await ext.activate();
+  const git: GitAPI = gitExt.getAPI(1);
+  const memory = new Memory(git);
+  memory.configure();
+  const tree = new MemoryTree(memory);
+  const view = vscode.window.createTreeView("branchmem.memory", { treeDataProvider: tree });
+  tree.onLoad = (branch) => (view.description = tree.todosOnly && branch ? `${branch} · todos only` : branch);
+  const setTodosOnly = (on: boolean) => {
+    tree.todosOnly = on;
+    ctx.workspaceState.update("branchmem.todosOnly", on);
+    vscode.commands.executeCommand("setContext", "branchmem.todosOnly", on);
+    tree.refresh();
+  };
+  setTodosOnly(ctx.workspaceState.get<boolean>("branchmem.todosOnly", false));
+  setContext = ({ ready, missing, onNotesBranch }) => {
+    vscode.commands.executeCommand("setContext", "branchmem.ready", ready);
+    vscode.commands.executeCommand("setContext", "branchmem.missing", missing);
+    vscode.commands.executeCommand("setContext", "branchmem.onNotesBranch", onNotesBranch);
+  };
+
+  const log = vscode.window.createOutputChannel("Branch Memory", { log: true });
+  const windowId = randomUUID();
+  ctx.environmentVariableCollection.persistent = false;
+  ctx.environmentVariableCollection.description = "Lets bm open commit diffs in this window.";
+  ctx.environmentVariableCollection.replace("BRANCHMEM_WINDOW", windowId);
+  const requests = new DiffRequests(memory, git, windowId, log);
+
+  const watch = (r: GitRepository) => {
+    ctx.subscriptions.push(r.state.onDidChange(() => tree.refresh()));
+    requests.watchRepo(r);
+  };
+  git.repositories.forEach(watch);
+
+  ctx.subscriptions.push(
+    view,
+    git.onDidOpenRepository((r) => {
+      watch(r);
+      tree.refresh();
+    }),
+    vscode.window.onDidChangeWindowState((s) => s.focused && tree.refresh()),
+    vscode.window.onDidChangeActiveTextEditor(() => tree.refresh()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("branchmem.path")) {
+        memory.configure();
+        tree.refresh();
+      }
+    }),
+    vscode.workspace.onDidSaveTextDocument((d) => d.uri.fsPath === tree.current?.file && tree.refresh()),
+    log,
+    requests,
+    vscode.commands.registerCommand("branchmem.addNote", () => add(memory, tree, "note")),
+    vscode.commands.registerCommand("branchmem.addTodo", () => add(memory, tree, "todo")),
+    vscode.commands.registerCommand("branchmem.attachClipboard", () => attachClipboard(memory, tree)),
+    vscode.commands.registerCommand("branchmem.refresh", () => tree.refresh()),
+    vscode.commands.registerCommand("branchmem.showTodos", () => setTodosOnly(true)),
+    vscode.commands.registerCommand("branchmem.showAll", () => setTodosOnly(false)),
+    vscode.commands.registerCommand("branchmem.open", (e: Entry) => openEntry(memory, tree, e)),
+    vscode.commands.registerCommand("branchmem.toggleTodo", (n?: Node) => toggleTodo(tree, view, n)),
+    vscode.commands.registerCommand("branchmem.openFile", async () => {
+      const file = tree.current?.file;
+      if (!file) return;
+      try {
+        await fs.access(file);
+      } catch {
+        vscode.window.showInformationMessage("This branch has no notes yet. Add one first.");
+        return;
+      }
+      await vscode.window.showTextDocument(vscode.Uri.file(file));
+    })
+  );
+  tree.refresh();
+}
+
+export function deactivate() {}
