@@ -1,0 +1,210 @@
+# branchmem
+
+Notes that belong to a git branch.
+
+[![CI](https://github.com/blackmammoth/branchmem/actions/workflows/ci.yml/badge.svg)](https://github.com/blackmammoth/branchmem/actions/workflows/ci.yml)
+
+![demo](docs/demo.gif)
+
+I kept running into the same thing. I'd come back to a branch, or to a problem I had already solved once, and couldn't remember how I got to the solution. What did I try first? Why did I drop it? The commits only show what I ended up with.
+
+So branchmem gives every branch its own markdown file. You write notes into it from the terminal while you work, and your commits and stashes get added to the same file on their own. Later you can read the whole thing back in the order it happened.
+
+```sh
+bm note "Tried Redis streams, dropped it. Ordering gets weird with consumer groups"
+bm todo "Check migration rollback"
+bm attach screenshot.png
+git commit -m "Fix ordering in consumer"    # ends up in the notes too
+bm view
+```
+
+`bm` is short for `branchmem`. Both are installed and do the same thing.
+
+## Install
+
+```sh
+# macOS and Linux
+curl -fsSL https://raw.githubusercontent.com/blackmammoth/branchmem/main/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/blackmammoth/branchmem/main/install.ps1 | iex
+
+# or through a package manager
+brew install --cask blackmammoth/tap/branchmem
+scoop bucket add blackmammoth https://github.com/blackmammoth/scoop-bucket && scoop install branchmem
+npm install -g branchmem
+go install github.com/blackmammoth/branchmem/cmd/...@latest
+```
+
+There are .deb, .rpm and .apk packages on the [releases page](https://github.com/blackmammoth/branchmem/releases) as well. You need git 2.28 or newer.
+
+There's nothing to set up after that. The first time you run a `bm` command in a repo it adds its git hooks there, and from then on commits and stashes are logged.
+
+## Using it
+
+```
+bm note "text"             add a note (without text it opens your editor)
+bm todo "text"             add a todo
+bm attach file [caption]   attach a screenshot or any other file
+bm attach --clipboard      attach the image you just copied
+bm view                    browse the notes of all branches
+bm view <branch>           open one branch
+bm search redis timeout    search the notes of every branch
+```
+
+A new branch doesn't start empty. The commits it already has are put in first (everything since it left your main branch, 50 at most).
+
+### What gets logged without you doing anything
+
+- every commit you make on the branch, cherry-picks and reverts included
+- merge commits, but not fast-forwards (those are other people's commits arriving)
+- `git stash`, with your `-m` message if you gave one
+
+Some things I wanted to get right here:
+
+- If you amend or rebase, the hashes in the notes are updated. Squashed commits end up as one entry.
+- `git branch -m` takes the notes along to the new name.
+- Deleting a branch doesn't delete its notes. The branch shows up as deleted in the viewer and you can still read everything.
+- Commits that the notes mention are protected from `git gc`. You can still open their diff long after the branch was squash-merged and removed.
+
+Stash pop and drop are not logged. Git doesn't report those in a way I could hook into.
+
+## The viewer
+
+`bm view` shows the list of branches. Start typing to filter it, enter opens a branch. Newest entries are on top, like in `git log`.
+
+Inside a branch:
+
+| key | what it does |
+|---|---|
+| enter | opens the diff of a commit or stash, or the file of an attachment |
+| space | ticks a todo off, or unticks it |
+| t | shows only the todos |
+| / | search |
+| e | opens the notes file in your editor |
+| esc | back |
+
+Clicking a commit hash with the mouse works too.
+
+Diffs open in VS Code (Cursor, Windsurf and VSCodium work as well), in the window you're in. With the [extension](#vs-code-extension) installed you get all changed files in one diff view. Without it every file gets its own tab, or you get a single patch file if the commit touches more than 10 files. If there's no editor at all, the diff is shown in the terminal.
+
+For scripts there's `bm view <branch> --full`, which prints everything. `--reverse` puts the oldest first, `--todos` prints only the todos and `--json` gives you JSON. When the output is piped, `bm view` prints plain text by itself.
+
+## The file
+
+It's plain markdown, one file per branch, in `.git/branchmem/notes/`. You can open it and edit it by hand.
+
+```markdown
+# feature/redis-consumer
+
+- [9:43 am, July 4, 2026] Tried Redis streams, abandoned because ordering got weird
+- [ ] [9:44 am, July 4, 2026] Check migration rollback
+- [9:50 am, July 4, 2026] `<a1b2c3d>` Fix ordering in consumer
+- [9:52 am, July 4, 2026] `<<e4f5a6b>>` try advisory locks
+- [9:55 am, July 4, 2026] ![login page broken](redis-consumer.assets/2026-07-04-0955-screenshot.png)
+- [9:58 am, July 4, 2026] ✨ Switched to advisory locks, SKIP LOCKED starved the workers
+```
+
+`<hash>` is a commit and `<<hash>>` is a stash. ✨ means an AI agent wrote that line, more on that below. Whatever else you type into the file is left alone.
+
+If you don't want the dates, run `bm config date off`.
+
+Because the files are inside `.git` they don't show up in `git status`, they can't cause merge conflicts, and all worktrees of a repo see the same notes. The downside is that they stay on your machine, unless you turn on tracking.
+
+## Sharing the notes
+
+```sh
+bm track
+```
+
+After this the notes are also committed to a separate branch called `branchmem`, and that branch is pushed whenever you `git push`. When you pull, other people's notes are merged into yours. Entries only ever get appended, so there is nothing to conflict on. None of this touches your working tree or your index.
+
+On GitHub the branch has a README that lists the branches with notes, and a `notes/` folder with the files. You never have to check it out.
+
+I first wanted to keep the notes in a normal folder next to the code. That doesn't work well. The file changes after every commit, so the tree is always dirty. A dirty file blocks `git switch`. `git stash` takes your notes with it. And they show up in every PR diff. A separate branch has none of these problems.
+
+`bm untrack` turns it off again.
+
+## Notes in pull requests
+
+```sh
+bm pr            # prints the branch's notes as a collapsible markdown block
+bm pr --update   # puts that block into the PR description (needs the gh cli)
+```
+
+If the notes are tracked, a workflow can do this for every PR:
+
+```yaml
+# .github/workflows/decision-log.yml
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  decision-log:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: blackmammoth/branchmem@v0
+```
+
+## AI agents
+
+Coding agents have the same problem I have, only worse. Every session starts from zero, so they will happily retry the thing I ruled out yesterday. Two commands help with that.
+
+`bm context` prints the notes of the current branch as plain text, in a form that's meant to be read by an agent.
+
+`bm skill add` installs a small skill. It tells the agent to read `bm context` when it starts working on a branch, and to write a note before it makes a decision that matters. The skill goes into `~/.claude/skills` for Claude Code and into `~/.agents/skills`, which is where Codex, Cursor, Gemini CLI, Copilot and OpenCode look.
+
+Notes written by an agent are marked with ✨ so I can tell them apart from mine. That happens whenever `LLM=1` is set:
+
+```sh
+LLM=1 bm note "Went with advisory locks, SKIP LOCKED starved the workers"
+```
+
+There is an MCP server too, if you'd rather use that than a skill:
+
+```sh
+claude mcp add --scope user branchmem -- bm mcp
+codex mcp add branchmem -- bm mcp
+gemini mcp add --scope user branchmem bm mcp
+opencode mcp add branchmem --global -- bm mcp
+```
+
+For Cursor, put this into `~/.cursor/mcp.json`:
+
+```json
+{ "mcpServers": { "branchmem": { "command": "bm", "args": ["mcp"] } } }
+```
+
+## VS Code extension
+
+There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it.
+
+It isn't on the Marketplace yet. To build and install it yourself:
+
+```sh
+cd editors/vscode
+npm install && npm run package
+code --install-extension branchmem-*.vsix
+```
+
+## Good to know
+
+- It runs on Linux, macOS and Windows (with Git for Windows).
+- Hooks you already have are kept. branchmem only adds a small block of its own to them. If your hooks are managed by husky or something similar, it leaves them alone and prints the line you have to add yourself.
+- A failing hook never blocks a commit or a push. Errors are written to `.git/branchmem/hook-errors.log`.
+- `bm search --all` searches every repo you've used bm in, not only the current one.
+- To remove it from a repo, run `bm uninstall`. Add `--delete-notes` if the notes should go as well.
+
+## Development
+
+```sh
+make test
+```
+
+This runs the unit tests and an end-to-end suite that works against real git repos.
+
+## License
+
+MIT
