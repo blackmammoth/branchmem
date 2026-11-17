@@ -1,0 +1,14 @@
+{
+  "name": "branchmem",
+  "version": "0.0.0",
+  "description": "A memory for every git branch.",
+  "license": "MIT",
+  "author": "Haile",
+  "homepage": "https://github.com/blackmammoth/branchmem",
+  "repository": { "type": "git", "url": "git+https://github.com/blackmammoth/branchmem.git" },
+  "keywords": ["git", "notes", "branch", "journal", "cli", "developer-tools"],
+  "bin": { "bm": "bin/run.js", "branchmem": "bin/run.js" },
+  "files": ["bin/run.js", "README.md", "LICENSE"],
+  "engines": { "node": ">=16" },
+  "optionalDependencies": {}
+}

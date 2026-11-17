@@ -1,0 +1,83 @@
+# to release: git tag v0.1.0 && git push origin v0.1.0
+# .github/workflows/release.yml does the rest
+version: 2
+project_name: branchmem
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - &build
+    id: bm
+    main: ./cmd/bm
+    binary: bm
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/blackmammoth/branchmem/internal/cli.Version={{ .Version }}
+  - <<: *build
+    id: branchmem
+    main: ./cmd/branchmem
+    binary: branchmem
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    # no version in the file name, so releases/latest/download/<name> keeps working
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [README.md, LICENSE]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^ci:"]
+
+nfpms:
+  - package_name: branchmem
+    file_name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    vendor: Haile
+    maintainer: Haile
+    homepage: https://github.com/blackmammoth/branchmem
+    description: A memory for every git branch.
+    license: MIT
+    formats: [deb, rpm, apk]
+    dependencies: [git]
+
+homebrew_casks:
+  - name: branchmem
+    binaries: [bm, branchmem]
+    homepage: https://github.com/blackmammoth/branchmem
+    description: A memory for every git branch
+    license: MIT
+    repository:
+      owner: blackmammoth
+      name: homebrew-tap
+      token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+    # skipped as long as there's no tap repo and token
+    skip_upload: '{{ if envOrDefault "HOMEBREW_TAP_TOKEN" "" }}false{{ else }}true{{ end }}'
+    hooks:
+      post:
+        # not notarized, so drop the quarantine flag or macOS won't run it
+        install: |
+          if system_command("/usr/bin/xattr", args: ["-h"]).exit_status == 0
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/bm", "#{staged_path}/branchmem"]
+          end
+
+scoops:
+  - name: branchmem
+    homepage: https://github.com/blackmammoth/branchmem
+    description: A memory for every git branch.
+    license: MIT
+    repository:
+      owner: blackmammoth
+      name: scoop-bucket
+      token: '{{ envOrDefault "SCOOP_BUCKET_TOKEN" "" }}'
+    skip_upload: '{{ if envOrDefault "SCOOP_BUCKET_TOKEN" "" }}false{{ else }}true{{ end }}'
