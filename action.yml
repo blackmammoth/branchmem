@@ -1,0 +1,25 @@
+name: branchmem decision log
+description: Puts the branch's notes (shared with bm track) into the pull request description.
+author: Haile
+branding:
+  icon: book-open
+  color: purple
+runs:
+  using: composite
+  steps:
+    - name: Install branchmem
+      shell: bash
+      run: |
+        curl -fsSL https://raw.githubusercontent.com/blackmammoth/branchmem/main/install.sh | BM_INSTALL_DIR="$RUNNER_TEMP/branchmem" sh
+        echo "$RUNNER_TEMP/branchmem" >> "$GITHUB_PATH"
+    - name: Update the pull request
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BRANCH: ${{ github.head_ref }}
+      run: |
+        if ! git fetch --quiet --no-tags origin "+refs/heads/branchmem:refs/remotes/origin/branchmem"; then
+          echo "::notice::No shared notes yet. Run bm track in your repo to share them."
+          exit 0
+        fi
+        bm pr "$BRANCH" --update || echo "::warning::Couldn't add the decision log to this pull request."
