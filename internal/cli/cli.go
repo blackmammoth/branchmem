@@ -179,7 +179,9 @@ func (s *session) addAs(e *notes.Entry, ai bool) (string, error) {
 		return "", err
 	}
 	if err := s.repo.Commit(kindWord(e.Kind) + " on " + b); err != nil {
-		s.notices = append(s.notices, "Couldn't save to the branchmem branch: "+err.Error())
+		s.notices = append(s.notices, "Saved, but couldn't commit it to the branchmem branch: "+git.Short(err))
+	} else if wt := store.NotesBranchCheckout(); wt != "" && s.repo.Tracked() {
+		s.notices = append(s.notices, "Saved. The branchmem branch is checked out in "+wt+", so it gets committed there once you switch that back.")
 	}
 	return b, nil
 }

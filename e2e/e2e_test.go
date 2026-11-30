@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 var bin string // the built binary
@@ -912,7 +913,7 @@ func TestNotesBranchHasNoMemory(t *testing.T) {
 	wt := filepath.Join(e.home, "notes-checkout")
 	e.git("worktree", "add", "-q", wt, "branchmem")
 	tip := e.git("rev-parse", "branchmem")
-	e.bm("note", "while it is checked out")
+	mustContain(t, e.bm("note", "while it is checked out"), "The branchmem branch is checked out in "+wt)
 	if e.git("rev-parse", "branchmem") != tip {
 		t.Fatal("bm moved the notes branch while it was checked out")
 	}
@@ -924,4 +925,33 @@ func TestNotesBranchHasNoMemory(t *testing.T) {
 	committed := e.git("show", "branchmem:notes/main.md")
 	mustContain(t, committed, "while it is checked out")
 	mustContain(t, committed, "after it was put away")
+}
+
+// What crashed processes leave behind must not block anything: an index.lock
+// from a killed git and a lock file from an older bm.
+func TestLeftoverLocks(t *testing.T) {
+	e := newEnv(t)
+	e.repo("app")
+	e.bm("note", "one")
+	e.bm("track")
+	base := filepath.Join(e.dir, ".git", "branchmem")
+	indexLock := filepath.Join(base, "index.lock")
+	os.WriteFile(indexLock, nil, 0o644)
+	old := time.Now().Add(-time.Minute)
+	os.Chtimes(indexLock, old, old)
+	os.WriteFile(filepath.Join(base, "lock"), []byte("12345\n"), 0o644)
+
+	start := time.Now()
+	out := e.bm("note", "two")
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("bm note took %v", took)
+	}
+	mustNotContain(t, out, "couldn't commit")
+	mustContain(t, e.git("show", "branchmem:notes/main.md"), "two")
+
+	// a fresh index.lock might belong to a git that's still finishing, it
+	// gets a moment and is cleared after that
+	os.WriteFile(indexLock, nil, 0o644)
+	mustNotContain(t, e.bm("note", "three"), "couldn't commit")
+	mustContain(t, e.git("show", "branchmem:notes/main.md"), "three")
 }

@@ -197,32 +197,6 @@ func writeAtomic(file string, data []byte) error {
 	return err
 }
 
-// withLock is a plain lock file. Hooks and the cli can write at the same time.
-func (r *Repo) withLock(fn func() error) error {
-	if err := os.MkdirAll(r.Base, 0o755); err != nil {
-		return err
-	}
-	lock := filepath.Join(r.Base, "lock")
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			f.Close()
-			break
-		}
-		if fi, serr := os.Stat(lock); serr == nil && time.Since(fi.ModTime()) > 10*time.Second {
-			os.Remove(lock) // stale, something crashed
-			continue
-		}
-		if time.Now().After(deadline) {
-			return errors.New("notes are locked by another bm process (" + lock + ")")
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	defer os.Remove(lock)
-	return fn()
-}
-
 type BranchInfo struct {
 	Name      string
 	Entries   int

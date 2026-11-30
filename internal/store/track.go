@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/blackmammoth/branchmem/internal/git"
 )
@@ -45,9 +46,16 @@ const branchIgnore = `# Only branchmem notes belong on this branch. Everything e
 // Don't move the notes branch while it's checked out somewhere, git would
 // show that checkout as modified. Notes still get written to disk and are
 // committed later.
-func notesBranchCheckedOut() bool {
+func notesBranchCheckedOut() bool { return NotesBranchCheckout() != "" }
+
+// NotesBranchCheckout is the worktree that has the notes branch checked
+// out, or "".
+func NotesBranchCheckout() string {
 	out, err := git.Run("for-each-ref", "--format=%(worktreepath)", notesRef)
-	return err == nil && strings.TrimSpace(out) != ""
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 func (r *Repo) Tracked() bool { return git.Bool("branchmem.track", false) }
@@ -89,10 +97,7 @@ func (r *Repo) commit(msg string, extraParents ...string) error {
 		return err
 	}
 	o := r.plumbing()
-	if _, err := git.Exec(o, "--git-dir="+r.CommonDir, "--work-tree="+r.NotesDir, "add", "--all", "--force", "."); err != nil {
-		return err
-	}
-	notesTree, err := git.Exec(o, "--git-dir="+r.CommonDir, "write-tree")
+	notesTree, err := r.stageNotes()
 	if err != nil {
 		return err
 	}
@@ -205,6 +210,11 @@ func (r *Repo) mergeRemote(remote string) error {
 	if err != nil || theirs == "" {
 		return nil
 	}
+	// Usually there's nothing new. Check that before taking the lock, this
+	// runs for every bm command, and the vscode sidebar runs bm a lot.
+	if ours, _ := git.Run("rev-parse", "-q", "--verify", notesRef+"^{commit}"); ours == theirs || (ours != "" && isAncestor(theirs, ours)) {
+		return nil
+	}
 	return r.withLock(func() error {
 		// commit local edits first
 		if err := r.commit("notes"); err != nil {
@@ -283,14 +293,55 @@ func treeOf(c string) string {
 }
 
 func (r *Repo) treeOfWorkdir() string {
-	o := r.plumbing()
-	git.Exec(o, "--git-dir="+r.CommonDir, "--work-tree="+r.NotesDir, "add", "--all", "--force", ".")
-	t, _ := git.Exec(o, "--git-dir="+r.CommonDir, "write-tree")
+	t, _ := r.stageNotes()
 	return t
 }
 
+// stageNotes loads the notes dir into bm's own index file and returns the
+// tree. That index is only a cache. If a git process got killed while
+// writing it, its index.lock stays behind and every later git command on it
+// fails, so clear that out, and if git still complains, throw the index
+// away and build it again. Callers hold the bm lock, so no other bm process
+// is using it.
+func (r *Repo) stageNotes() (string, error) {
+	index := filepath.Join(r.Base, "index")
+	clearStaleLock(index + ".lock")
+	tree, err := r.addNotes()
+	if err != nil && strings.Contains(err.Error(), "index.lock") {
+		clearStaleLock(index + ".lock")
+		os.Remove(index)
+		tree, err = r.addNotes()
+	}
+	return tree, err
+}
+
+func (r *Repo) addNotes() (string, error) {
+	o := r.plumbing()
+	if _, err := git.Exec(o, "--git-dir="+r.CommonDir, "--work-tree="+r.NotesDir, "add", "--all", "--force", "."); err != nil {
+		return "", err
+	}
+	return git.Exec(o, "--git-dir="+r.CommonDir, "write-tree")
+}
+
+// clearStaleLock removes a leftover index.lock. A git started by a bm
+// process that was killed a moment ago can still be finishing, so a fresh
+// lock gets a couple of seconds to go away by itself.
+func clearStaleLock(lock string) {
+	for i := 0; i < 100; i++ {
+		fi, err := os.Stat(lock)
+		if err != nil {
+			return
+		}
+		if time.Since(fi.ModTime()) > 2*time.Second {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	os.Remove(lock)
+}
+
 func (r *Repo) refreshIndex() {
-	git.Exec(r.plumbing(), "--git-dir="+r.CommonDir, "--work-tree="+r.NotesDir, "add", "--all", "--force", ".")
+	r.stageNotes()
 }
 
 // treeFiles is path -> blob hash for everything in a commit.

@@ -59,6 +59,21 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("git %s: %s", strings.Join(e.Args, " "), e.Msg) }
 
+// Short is the first line of what git said, without "fatal: " and without
+// the command line. Good enough to show to a person, the full error goes in
+// the logs.
+func Short(err error) string {
+	var ge *Error
+	if !errors.As(err, &ge) {
+		return err.Error()
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(ge.Msg), "\n")
+	for _, p := range []string{"fatal: ", "error: "} {
+		line = strings.TrimPrefix(line, p)
+	}
+	return line
+}
+
 func Lines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
