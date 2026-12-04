@@ -451,8 +451,36 @@ func TestTrackedSync(t *testing.T) {
 func TestSkill(t *testing.T) {
 	e := newEnv(t)
 	e.dir = e.home
+	// codex is "installed" and already has instructions of its own, gemini isn't
+	codex := filepath.Join(e.home, ".codex", "AGENTS.md")
+	os.MkdirAll(filepath.Dir(codex), 0o755)
+	os.WriteFile(codex, []byte("# My rules\n\nUse tabs.\n"), 0o644)
+	claude := filepath.Join(e.home, ".claude", "CLAUDE.md")
+
 	out := e.bm("skill", "add")
 	mustContain(t, out, "✓ AI coding agents will now read this branch's memory")
+	mustContain(t, out, "Claude Code: "+claude)
+	mustContain(t, out, "Codex: "+codex)
+	mustNotContain(t, out, "GEMINI.md")
+	if _, err := os.Stat(filepath.Join(e.home, ".gemini")); err == nil {
+		t.Fatal("made a folder for an agent that isn't installed")
+	}
+	for _, f := range []string{claude, codex} {
+		data, _ := os.ReadFile(f)
+		mustContain(t, string(data), "<!-- branchmem:start -->")
+		mustContain(t, string(data), "run `bm context`")
+		mustContain(t, string(data), "LLM=1 bm note")
+	}
+	data, _ := os.ReadFile(codex)
+	if !strings.HasPrefix(string(data), "# My rules\n\nUse tabs.\n\n<!-- branchmem:start -->") {
+		t.Fatalf("existing instructions should stay in front:\n%s", data)
+	}
+	// adding twice doesn't add the block twice
+	e.bm("skill", "add")
+	data, _ = os.ReadFile(codex)
+	if strings.Count(string(data), "branchmem:start") != 1 {
+		t.Fatalf("block added twice:\n%s", data)
+	}
 	mustContain(t, out, "Claude Code: "+filepath.Join(e.home, ".claude", "skills", "branchmem"))
 	mustContain(t, out, "Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and others: "+filepath.Join(e.home, ".agents", "skills", "branchmem"))
 	for _, dir := range []string{".claude", ".agents"} {
@@ -464,8 +492,14 @@ func TestSkill(t *testing.T) {
 		mustContain(t, string(data), "LLM=1 bm note")
 		mustContain(t, string(data), "$env:LLM=1; bm note")
 	}
-	mustContain(t, e.bm("skill", "remove"), "✓ Skill removed.")
+	mustContain(t, e.bm("skill", "remove"), "✓ Skill and instructions removed.")
 	mustContain(t, e.bm("skill", "remove"), "isn't installed")
+	if data, _ := os.ReadFile(codex); string(data) != "# My rules\n\nUse tabs.\n" {
+		t.Fatalf("the user's own instructions should be back as they were: %q", data)
+	}
+	if _, err := os.Stat(claude); err == nil {
+		t.Fatal("an instructions file that only had our block should be deleted")
+	}
 	for _, dir := range []string{".claude", ".agents"} {
 		if _, err := os.Stat(filepath.Join(e.home, dir, "skills", "branchmem")); err == nil {
 			t.Fatalf("skill should be removed from ~/%s", dir)

@@ -616,13 +616,17 @@ func skillCmd(out io.Writer) *cobra.Command {
 			}
 			switch args[0] {
 			case "add":
-				locs, err := skill.Add()
+				locs, rules, err := skill.Add()
 				if err != nil {
 					return err
 				}
 				fmt.Fprintln(out, "✓ AI coding agents will now read this branch's memory and note their decisions with bm.")
 				for _, l := range locs {
 					fmt.Fprintf(out, "  %s: %s\n", l.Agents, l.Dir)
+				}
+				fmt.Fprintln(out, "  Instructions that load in every session were added to:")
+				for _, l := range rules {
+					fmt.Fprintf(out, "    %s: %s\n", l.Agents, l.Dir)
 				}
 				fmt.Fprintln(out, "  Start a new agent session to pick it up.")
 			case "remove":
@@ -633,7 +637,7 @@ func skillCmd(out io.Writer) *cobra.Command {
 				if err := skill.Remove(); err != nil {
 					return err
 				}
-				fmt.Fprintln(out, "✓ Skill removed.")
+				fmt.Fprintln(out, "✓ Skill and instructions removed.")
 			default:
 				return fail("Usage: bm skill add | bm skill remove")
 			}

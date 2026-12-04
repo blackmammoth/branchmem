@@ -156,6 +156,8 @@ Coding agents have the same problem I have, only worse. Every session starts fro
 
 `bm skill add` installs a small skill. It tells the agent to read `bm context` when it starts working on a branch, and to write a note before it makes a decision that matters. The skill goes into `~/.claude/skills` for Claude Code and into `~/.agents/skills`, which is where Codex, Cursor, Gemini CLI, Copilot and OpenCode look.
 
+A skill alone wasn't enough for me. Agents only open a skill when they think they need it, and for everyday coding they almost never did. So the same command also adds a few lines to the instructions file that each agent loads in every session (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`). It only touches the ones for agents you have installed, keeps what's already in the file, and `bm skill remove` takes the lines out again.
+
 Notes written by an agent are marked with ✨ so I can tell them apart from mine. That happens whenever `LLM=1` is set:
 
 ```sh

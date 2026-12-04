@@ -29,23 +29,38 @@ func Locations() ([]Location, error) {
 	}, nil
 }
 
-func Add() ([]Location, error) {
-	locs, err := Locations()
+// Add installs the skill and the always-loaded instructions. It returns
+// where the skill went and which instruction files were changed.
+func Add() (skills, rules []Location, err error) {
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	for _, l := range locs {
+	// before the skill folders get created, addRules looks at which agent
+	// folders exist
+	rules, err = addRules(home)
+	if err != nil {
+		return nil, nil, err
+	}
+	skills, err = Locations()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, l := range skills {
 		if err := os.MkdirAll(l.Dir, 0o755); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := os.WriteFile(filepath.Join(l.Dir, "SKILL.md"), content, 0o644); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return locs, nil
+	return skills, rules, nil
 }
 
 func Installed() bool {
+	if home, err := os.UserHomeDir(); err == nil && rulesInstalled(home) {
+		return true
+	}
 	locs, err := Locations()
 	if err != nil {
 		return false
@@ -59,6 +74,9 @@ func Installed() bool {
 }
 
 func Remove() error {
+	if home, err := os.UserHomeDir(); err == nil {
+		removeRules(home)
+	}
 	locs, err := Locations()
 	if err != nil {
 		return err
