@@ -178,3 +178,22 @@ func TestOpenInEditor(t *testing.T) {
 		t.Fatal("missing commit resolved")
 	}
 }
+
+func TestCleanCacheKeepsRequests(t *testing.T) {
+	base := t.TempDir()
+	r := &store.Repo{Base: base}
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	for _, d := range []string{"requests", "abc1234"} {
+		p := filepath.Join(base, "cache", d)
+		os.MkdirAll(p, 0o755)
+		os.Chtimes(p, old, old)
+	}
+	cleanCache(r)
+	if _, err := os.Stat(filepath.Join(base, "cache", "abc1234")); err == nil {
+		t.Fatal("old diff cache should be removed")
+	}
+	// the extension watches this folder, deleting it breaks its watcher
+	if _, err := os.Stat(filepath.Join(base, "cache", "requests")); err != nil {
+		t.Fatal("the requests folder must survive")
+	}
+}

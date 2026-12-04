@@ -219,6 +219,11 @@ func cleanCache(r *store.Repo) {
 		return
 	}
 	for _, e := range entries {
+		// Not the requests folder. The extension watches it, and a watcher
+		// on a deleted folder never fires again, even if it's recreated.
+		if e.Name() == "requests" {
+			continue
+		}
 		fi, err := e.Info()
 		if err != nil || time.Since(fi.ModTime()) < 7*24*time.Hour {
 			continue

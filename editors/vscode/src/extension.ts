@@ -283,8 +283,9 @@ interface DiffRequest {
 }
 
 class DiffRequests {
-  private watchers = new Map<string, FSWatcher>();
+  private watchers = new Map<string, { watcher?: FSWatcher; ino: number }>();
   private waiting = new Set<string>();
+  private timer?: NodeJS.Timeout;
 
   constructor(
     private memory: Memory,
@@ -304,15 +305,42 @@ class DiffRequests {
     if (!path.isAbsolute(common)) common = path.join(root, common);
     const dir = path.join(common, "branchmem", "cache", "requests");
     if (this.watchers.has(dir)) return;
+    await this.watch(dir);
+    this.timer ??= setInterval(() => this.checkWatchers(), 3000);
+  }
+
+  private async watch(dir: string) {
     try {
       await fs.mkdir(dir, { recursive: true });
-      this.watchers.set(dir, fsWatch(dir, () => this.scan(dir)));
+      const ino = (await fs.stat(dir)).ino;
+      const watcher = fsWatch(dir, () => this.scan(dir));
+      watcher.on("error", () => this.checkWatchers());
+      this.watchers.set(dir, { watcher, ino });
       this.log.info(`Watching ${dir}`);
     } catch (e) {
       this.log.warn(`Can't watch ${dir}: ${(e as Error).message}`);
       return;
     }
     this.scan(dir);
+  }
+
+  // A watcher keeps pointing at the folder it was started on. If that folder
+  // gets deleted and made again (old bm versions cleaned it up after a week,
+  // "bm uninstall --delete-notes" removes it too) the watcher goes quiet for
+  // good. So check now and then that we're still watching the real one.
+  private async checkWatchers() {
+    for (const [dir, w] of [...this.watchers]) {
+      const ino = await fs.stat(dir).then((s) => s.ino, () => -1);
+      if (ino === w.ino) continue;
+      w.watcher?.close();
+      if (ino === -1) {
+        // gone for now, don't recreate it behind an uninstall
+        this.watchers.set(dir, { ino });
+        continue;
+      }
+      this.log.info(`${dir} was replaced, watching it again`);
+      await this.watch(dir);
+    }
   }
 
   private async scan(dir: string) {
@@ -370,7 +398,8 @@ class DiffRequests {
   }
 
   dispose() {
-    for (const w of this.watchers.values()) w.close();
+    clearInterval(this.timer);
+    for (const w of this.watchers.values()) w.watcher?.close();
     this.watchers.clear();
   }
 }
