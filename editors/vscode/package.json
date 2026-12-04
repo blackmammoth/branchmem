@@ -2,7 +2,7 @@
   "name": "branchmem",
   "displayName": "branchmem: Branch Memory",
   "description": "Sidebar for branchmem. Shows the notes, todos, commits and stashes of the branch you're on.",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "publisher": "blackmammoth",
   "license": "MIT",
   "author": "Haile",
@@ -46,6 +46,12 @@
     "views": {
       "branchmem": [
         {
+          "id": "branchmem.branches",
+          "name": "Branches",
+          "icon": "media/activity.svg",
+          "visibility": "collapsed"
+        },
+        {
           "id": "branchmem.memory",
           "name": "Branch Memory",
           "icon": "media/activity.svg"
@@ -72,6 +78,10 @@
         "view": "branchmem.memory",
         "contents": "branchmem's bm command wasn't found.\n[Install branchmem](https://github.com/blackmammoth/branchmem#install)\nAlready installed? Set its path in [Settings](command:workbench.action.openSettings?%22branchmem.path%22).",
         "when": "branchmem.missing"
+      },
+      {
+        "view": "branchmem.branches",
+        "contents": "No branch has notes yet.\n[Add a note](command:branchmem.addNote)"
       }
     ],
     "commands": [
@@ -127,10 +137,26 @@
         "title": "Toggle Done",
         "category": "Branch Memory",
         "icon": "$(check)"
+      },
+      {
+        "command": "branchmem.showBranch",
+        "title": "Show Notes of Branch",
+        "category": "Branch Memory"
+      },
+      {
+        "command": "branchmem.showCurrentBranch",
+        "title": "Back to the Checked-Out Branch",
+        "category": "Branch Memory",
+        "icon": "$(target)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "branchmem.showCurrentBranch",
+          "when": "view == branchmem.memory && branchmem.pinned",
+          "group": "navigation@0"
+        },
         {
           "command": "branchmem.addNote",
           "when": "view == branchmem.memory",
@@ -190,6 +216,14 @@
         {
           "command": "branchmem.showAll",
           "when": "branchmem.todosOnly"
+        },
+        {
+          "command": "branchmem.showBranch",
+          "when": "false"
+        },
+        {
+          "command": "branchmem.showCurrentBranch",
+          "when": "branchmem.pinned"
         }
       ]
     },

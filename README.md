@@ -181,7 +181,7 @@ For Cursor, put this into `~/.cursor/mcp.json`:
 
 ## VS Code extension
 
-There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it.
+There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it. A Branches section lists every branch that has notes, and clicking one shows its notes without checking it out.
 
 It isn't on the Marketplace yet. To build and install it yourself:
 

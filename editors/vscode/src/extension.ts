@@ -30,6 +30,13 @@ interface Entry {
   path?: string;
   line: number;
 }
+interface BranchRow {
+  name: string;
+  current?: boolean;
+  deleted?: boolean;
+  entries: number;
+  openTodos: number;
+}
 interface BranchMemory {
   branch: string;
   file: string;
@@ -88,11 +95,18 @@ class Memory {
     return run("git", args, repo.rootUri.fsPath);
   }
 
-  async load(): Promise<BranchMemory | undefined> {
-    const repo = this.repo();
-    const branch = repo?.state.HEAD?.name;
-    if (!repo || !branch) return undefined;
+  head(): string | undefined {
+    return this.repo()?.state.HEAD?.name;
+  }
+
+  async load(branch: string | undefined): Promise<BranchMemory | undefined> {
+    if (!this.repo() || !branch) return undefined;
     return JSON.parse(await this.bm(["view", branch, "--json"])) as BranchMemory;
+  }
+
+  async branches(): Promise<BranchRow[]> {
+    if (!this.repo()) return [];
+    return (JSON.parse(await this.bm(["view", "--json"])) as { branches: BranchRow[] }).branches;
   }
 
   toGitUri(uri: vscode.Uri, ref: string) {
@@ -130,21 +144,33 @@ class MemoryTree implements vscode.TreeDataProvider<Node> {
   readonly onDidChangeTreeData = this.changed.event;
   current?: BranchMemory;
   onLoad: (branch: string | undefined) => void = () => {};
+  onRefresh: () => void = () => {};
   todosOnly = false;
+  // branch picked in the Branches section. undefined = follow the checkout
+  pinned?: string;
   private timer?: NodeJS.Timeout;
 
   constructor(private memory: Memory) {}
 
+  // shown is the branch whose notes are on screen.
+  shown(): string | undefined {
+    return this.pinned ?? this.memory.head();
+  }
+
   refresh() {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.changed.fire(undefined), 150);
+    this.timer = setTimeout(() => {
+      this.changed.fire(undefined);
+      this.onRefresh();
+    }, 150);
   }
 
   async getChildren(node?: Node): Promise<Node[]> {
     if (node) return "day" in node ? node.entries.map((entry) => ({ entry })) : [];
     // the notes branch has no notes of its own, show the hint instead
-    const head = this.memory.repo()?.state.HEAD?.name;
-    if (head === NOTES_BRANCH) {
+    const head = this.memory.head();
+    if (this.pinned === head) this.pinned = undefined;
+    if (!this.pinned && head === NOTES_BRANCH) {
       setContext({ ready: false, missing: false, onNotesBranch: true });
       this.current = undefined;
       this.onLoad(head);
@@ -152,7 +178,7 @@ class MemoryTree implements vscode.TreeDataProvider<Node> {
     }
     let mem: BranchMemory | undefined;
     try {
-      mem = await this.memory.load();
+      mem = await this.memory.load(this.shown());
       setContext({ ready: true, missing: false, onNotesBranch: false });
     } catch (e) {
       const code = (e as { code?: string }).code;
@@ -162,7 +188,7 @@ class MemoryTree implements vscode.TreeDataProvider<Node> {
       return [];
     }
     this.current = mem;
-    this.onLoad(this.memory.repo()?.state.HEAD?.name);
+    this.onLoad(this.shown());
     if (!mem || mem.entries.length === 0) return [];
     const entries = this.todosOnly ? mem.entries.filter((e) => e.kind === "todo") : mem.entries;
     // newest first, grouped by day. Entries without a date go with the one above.
@@ -202,6 +228,44 @@ class MemoryTree implements vscode.TreeDataProvider<Node> {
     if (e.ai) tip.appendMarkdown("\n\n_Written by an AI agent_");
     item.tooltip = tip;
     item.command = { command: "branchmem.open", title: "Open", arguments: [e] };
+    return item;
+  }
+}
+
+// BranchTree is the Branches section: every branch that has notes. Clicking
+// one shows its notes above without checking it out.
+class BranchTree implements vscode.TreeDataProvider<BranchRow> {
+  private changed = new vscode.EventEmitter<BranchRow | undefined>();
+  readonly onDidChangeTreeData = this.changed.event;
+
+  constructor(private memory: Memory, private tree: MemoryTree) {}
+
+  refresh() {
+    this.changed.fire(undefined);
+  }
+
+  async getChildren(row?: BranchRow): Promise<BranchRow[]> {
+    if (row) return [];
+    try {
+      return await this.memory.branches();
+    } catch {
+      return []; // the notes view already says what's wrong
+    }
+  }
+
+  getTreeItem(b: BranchRow): vscode.TreeItem {
+    const shown = this.tree.shown() === b.name;
+    const item = new vscode.TreeItem(b.name);
+    item.id = `branch:${b.name}`;
+    const parts: string[] = [];
+    if (b.current) parts.push("checked out");
+    if (b.deleted) parts.push("deleted");
+    parts.push(b.entries === 0 ? "no notes yet" : b.entries === 1 ? "1 entry" : `${b.entries} entries`);
+    if (b.openTodos > 0) parts.push(b.openTodos === 1 ? "1 todo" : `${b.openTodos} todos`);
+    item.description = parts.join(" · ");
+    item.iconPath = new vscode.ThemeIcon(shown ? "eye" : "git-branch");
+    item.tooltip = shown ? `Showing the notes of ${b.name}` : `Show the notes of ${b.name}`;
+    item.command = { command: "branchmem.showBranch", title: "Show Notes", arguments: [b.name] };
     return item;
   }
 }
@@ -448,6 +512,7 @@ async function add(memory: Memory, tree: MemoryTree, kind: "note" | "todo") {
   try {
     await memory.bm([kind, text.trim()]);
     vscode.window.setStatusBarMessage(`$(check) ${kind === "note" ? "Note" : "Todo"} added to ${branch}`, 3000);
+    tree.pinned = undefined; // notes go to the checked-out branch, show that one
   } catch (e) {
     vscode.window.showErrorMessage((e as Error).message);
   }
@@ -481,7 +546,21 @@ export async function activate(ctx: vscode.ExtensionContext) {
   memory.configure();
   const tree = new MemoryTree(memory);
   const view = vscode.window.createTreeView("branchmem.memory", { treeDataProvider: tree });
-  tree.onLoad = (branch) => (view.description = tree.todosOnly && branch ? `${branch} · todos only` : branch);
+  const branches = new BranchTree(memory, tree);
+  const branchView = vscode.window.createTreeView("branchmem.branches", { treeDataProvider: branches });
+  tree.onRefresh = () => branches.refresh();
+  tree.onLoad = (branch) => {
+    const parts = branch ? [branch] : [];
+    if (branch && tree.pinned) parts.push("not checked out");
+    if (branch && tree.todosOnly) parts.push("todos only");
+    view.description = parts.join(" · ");
+    branchView.description = branch;
+    vscode.commands.executeCommand("setContext", "branchmem.pinned", !!tree.pinned);
+  };
+  const showBranch = (name?: string) => {
+    tree.pinned = name && name !== memory.head() ? name : undefined;
+    tree.refresh();
+  };
   const setTodosOnly = (on: boolean) => {
     tree.todosOnly = on;
     ctx.workspaceState.update("branchmem.todosOnly", on);
@@ -510,6 +589,9 @@ export async function activate(ctx: vscode.ExtensionContext) {
 
   ctx.subscriptions.push(
     view,
+    branchView,
+    vscode.commands.registerCommand("branchmem.showBranch", (name?: string) => showBranch(name)),
+    vscode.commands.registerCommand("branchmem.showCurrentBranch", () => showBranch()),
     git.onDidOpenRepository((r) => {
       watch(r);
       tree.refresh();
@@ -546,6 +628,8 @@ export async function activate(ctx: vscode.ExtensionContext) {
     })
   );
   tree.refresh();
+  // only used by tests
+  return { shown: () => tree.current?.branch, pinned: () => tree.pinned };
 }
 
 export function deactivate() {}
