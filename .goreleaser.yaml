@@ -60,7 +60,7 @@ homebrew_casks:
     repository:
       owner: blackmammoth
       name: homebrew-tap
-      token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     # skipped as long as there's no tap repo and token
     skip_upload: '{{ if envOrDefault "HOMEBREW_TAP_TOKEN" "" }}false{{ else }}true{{ end }}'
     hooks:
@@ -79,5 +79,5 @@ scoops:
     repository:
       owner: blackmammoth
       name: scoop-bucket
-      token: '{{ envOrDefault "SCOOP_BUCKET_TOKEN" "" }}'
+      token: "{{ .Env.SCOOP_BUCKET_TOKEN }}"
     skip_upload: '{{ if envOrDefault "SCOOP_BUCKET_TOKEN" "" }}false{{ else }}true{{ end }}'
