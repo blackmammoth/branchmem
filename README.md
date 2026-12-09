@@ -183,12 +183,18 @@ For Cursor, put this into `~/.cursor/mcp.json`:
 
 There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it. A Branches section lists every branch that has notes, and clicking one shows its notes without checking it out.
 
-It isn't on the Marketplace yet. To build and install it yourself:
+It's on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=blackmammoth.branchmem) as "Branch Memory". Or from a terminal:
+
+```sh
+code --install-extension blackmammoth.branchmem
+```
+
+Cursor, Windsurf and VSCodium don't use that Marketplace. For those, build the file yourself and install it:
 
 ```sh
 cd editors/vscode
 npm install && npm run package
-code --install-extension branchmem-*.vsix
+cursor --install-extension branchmem-*.vsix
 ```
 
 ## Good to know
