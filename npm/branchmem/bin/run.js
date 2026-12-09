@@ -3,7 +3,7 @@
 "use strict";
 const { spawnSync } = require("child_process");
 
-const pkg = `branchmem-${process.platform}-${process.arch}`;
+const pkg = `@blackmammoth/branchmem-${process.platform}-${process.arch}`;
 const exe = process.platform === "win32" ? "bm.exe" : "bm";
 let bin;
 try {

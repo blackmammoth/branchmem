@@ -2,6 +2,8 @@
 //   node npm/publish.mjs <version> <dist-dir> [--dry-run | --pack <out-dir>]
 // There's one package per platform with the binary in it. "branchmem" lists
 // them all as optionalDependencies, so npm only installs the one that fits.
+// The platform packages are scoped. Unscoped, npm's spam filter blocked them
+// half way through ("package name triggered spam detection").
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +28,20 @@ const targets = [
   ["windows", "arm64", "win32", "arm64"],
 ];
 
-function publish(dir) {
+// so a run that failed half way can simply be started again
+function published(name) {
+  try {
+    return execFileSync("npm", ["view", `${name}@${version}`, "version"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() === version;
+  } catch {
+    return false;
+  }
+}
+
+function publish(dir, name) {
+  if (!packTo && !dryRun && published(name)) {
+    console.log(`${name}@${version} is already published, skipping`);
+    return;
+  }
   if (packTo) {
     mkdirSync(packTo, { recursive: true });
     execFileSync("npm", ["pack", "--pack-destination", packTo], { cwd: dir, stdio: "inherit" });
@@ -40,7 +55,7 @@ function publish(dir) {
 const work = mkdtempSync(join(tmpdir(), "branchmem-npm-"));
 const optional = {};
 for (const [goos, goarch, os, cpu] of targets) {
-  const name = `branchmem-${os}-${cpu}`;
+  const name = `@blackmammoth/branchmem-${os}-${cpu}`;
   const ext = goos === "windows" ? "zip" : "tar.gz";
   const archive = join(dist, `branchmem_${goos}_${goarch}.${ext}`);
   if (!existsSync(archive)) throw new Error(`missing ${archive}`);
@@ -65,7 +80,7 @@ for (const [goos, goarch, os, cpu] of targets) {
       2
     )
   );
-  publish(dir);
+  publish(dir, name);
   optional[name] = version;
 }
 
@@ -77,4 +92,4 @@ const pkg = JSON.parse(readFileSync(join(main, "package.json"), "utf8"));
 pkg.version = version;
 pkg.optionalDependencies = optional;
 writeFileSync(join(main, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
-publish(main);
+publish(main, "branchmem");

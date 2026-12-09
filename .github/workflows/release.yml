@@ -4,12 +4,19 @@ on:
   push:
     # only full versions. v0 is a moving tag for the action and must not start a release
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  # to publish a release that already exists to npm again, when only that step failed
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "existing release to publish to npm, e.g. v0.1.2"
+        required: true
 
 permissions:
   contents: write
 
 jobs:
   goreleaser:
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +42,9 @@ jobs:
     needs: goreleaser
     runs-on: ubuntu-latest
     # off until NPM_TOKEN is set up, then set the repo variable PUBLISH_NPM=true
-    if: ${{ vars.PUBLISH_NPM == 'true' }}
+    if: ${{ !cancelled() && vars.PUBLISH_NPM == 'true' && (needs.goreleaser.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,9 +52,14 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - uses: actions/download-artifact@v4
+        if: ${{ github.event_name == 'push' }}
         with:
           name: dist
           path: dist
-      - run: node npm/publish.mjs "${GITHUB_REF_NAME#v}" dist
+      - if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: gh release download "$TAG" --dir dist --pattern '*.tar.gz' --pattern '*.zip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node npm/publish.mjs "${TAG#v}" dist
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
