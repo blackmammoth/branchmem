@@ -117,7 +117,7 @@ Because the files are inside `.git` they don't show up in `git status`, they can
 bm track
 ```
 
-After this the notes are also committed to a separate branch called `branchmem`, and that branch is pushed whenever you `git push`. When you pull, other people's notes are merged into yours. Entries only ever get appended, so there is nothing to conflict on. None of this touches your working tree or your index.
+After this the notes are also committed to a separate branch called `branchmem`, and that branch is pushed whenever you `git push`. (The very first push to an empty repo only sends your code, so that `main` stays the default branch. The notes follow with the next push.) When you pull, other people's notes are merged into yours. Entries only ever get appended, so there is nothing to conflict on. None of this touches your working tree or your index.
 
 On GitHub the branch has a README that lists the branches with notes, and a `notes/` folder with the files. You never have to check it out.
 

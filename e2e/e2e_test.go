@@ -401,7 +401,13 @@ func TestTrackedSync(t *testing.T) {
 	if st := e.git("status", "--porcelain"); st != "" {
 		t.Fatalf("tracking must not touch the working tree: %q", st)
 	}
+	// The very first push to an empty remote only sends the code. If the
+	// notes branch got there first, GitHub would make it the default branch.
 	e.git("push", "-q", "-u", "origin", "main")
+	if heads := e.git("ls-remote", "--heads", "origin"); strings.Contains(heads, "branchmem") || !strings.Contains(heads, "refs/heads/main") {
+		t.Fatalf("first push should only send main: %q", heads)
+	}
+	e.git("push", "-q", "origin", "main")
 	if !strings.Contains(e.git("ls-remote", "--heads", "origin"), "refs/heads/branchmem") {
 		t.Fatal("notes branch was not pushed with git push")
 	}

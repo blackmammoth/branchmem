@@ -422,6 +422,14 @@ func (r *Repo) PushNotes(remote string) error {
 		return err
 	}
 	o := git.Opts{Env: []string{"BRANCHMEM_PUSHING=1"}}
+	// This runs before git pushes the user's own branch. On an empty remote
+	// the notes branch would arrive first, and GitHub makes the first branch
+	// it gets the default one. So wait, the notes go out with the next push.
+	if _, err := git.Run("rev-parse", "-q", "--verify", "refs/remotes/"+remote+"/"+NotesBranch); err != nil {
+		if heads, err := git.Exec(o, "ls-remote", "--heads", remote); err == nil && strings.TrimSpace(heads) == "" {
+			return nil
+		}
+	}
 	push := func() error {
 		_, err := git.Exec(o, "push", "--no-verify", "--quiet", remote, notesRef+":"+notesRef)
 		return err
