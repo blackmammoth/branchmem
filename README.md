@@ -207,6 +207,12 @@ make test
 
 This runs the unit tests and an end-to-end suite that works against real git repos.
 
+## What else I work on
+
+branchmem is a side project. Most of my time goes into [CloudCLI](https://github.com/siteboon/claudecodeui), an open source web UI for Claude Code, Codex, Cursor CLI and OpenCode, so you can run and follow your coding agents from a browser or your phone.
+
+I'm also building [FacetDB](https://github.com/facet-db/facetdb). You write a question about your data once, and every row of the table gets a stored answer with a probability. The answers it isn't sure about go to a person to review.
+
 ## License
 
 MIT
