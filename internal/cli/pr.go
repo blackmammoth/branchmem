@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -178,8 +179,11 @@ func updatePR(branch, section string) (string, error) {
 	} else {
 		body += "\n\n" + section
 	}
-	edit := exec.Command("gh", "pr", "edit", number, "--body-file", "-")
-	edit.Stdin = strings.NewReader(body)
+	// Through the REST api and not "gh pr edit". Many gh versions fail that
+	// with a GraphQL error about classic projects being deprecated.
+	payload, _ := json.Marshal(map[string]string{"body": body})
+	edit := exec.Command("gh", "api", "--method", "PATCH", "repos/{owner}/{repo}/pulls/"+number, "--input", "-", "--silent")
+	edit.Stdin = bytes.NewReader(payload)
 	stderr.Reset()
 	edit.Stderr = &stderr
 	if err := edit.Run(); err != nil {

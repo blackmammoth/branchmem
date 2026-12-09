@@ -652,22 +652,37 @@ func TestPullRequestLog(t *testing.T) {
 	fake := filepath.Join(e.home, "fakebin")
 	os.MkdirAll(fake, 0o755)
 	edited := filepath.Join(e.home, "edited.md")
+	payload := filepath.Join(e.home, "payload.json")
+	calls := filepath.Join(e.home, "gh-calls")
 	os.WriteFile(filepath.Join(fake, "gh"), []byte(`#!/bin/sh
+echo "$*" >> '`+calls+`'
 if [ "$2" = view ]; then
   if [ -f '`+edited+`' ]; then printf '42\n'; cat '`+edited+`'; else printf '42\nMy PR description\n'; fi
 else
-  cat > '`+edited+`'
+  cat > '`+payload+`'
 fi
 `), 0o755)
 	e.vars = append(e.vars, "PATH="+fake+string(os.PathListSeparator)+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// sent reads the body bm sent, and makes it the PR's body for the next "view"
+	sent := func() string {
+		var p struct{ Body string }
+		data, _ := os.ReadFile(payload)
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatalf("payload isn't json: %v\n%s", err, data)
+		}
+		os.WriteFile(edited, []byte(p.Body+"\n"), 0o644)
+		return p.Body
+	}
 	mustContain(t, e.bm("pr", "--update"), "✓ Added feature's decision log to pull request #42")
-	body, _ := os.ReadFile(edited)
-	mustContain(t, string(body), "My PR description\n\n<!-- branchmem:start -->")
+	mustContain(t, sent(), "My PR description\n\n<!-- branchmem:start -->")
+	// "gh pr edit" breaks on a lot of gh versions, it has to go through the api
+	log, _ := os.ReadFile(calls)
+	mustContain(t, string(log), "api --method PATCH repos/{owner}/{repo}/pulls/42")
+	mustNotContain(t, string(log), "pr edit")
 	// a second update replaces the section
 	e.bm("note", "later thought")
 	e.bm("pr", "--update")
-	body, _ = os.ReadFile(edited)
-	if strings.Count(string(body), "branchmem:start") != 1 || !strings.Contains(string(body), "later thought") {
+	if body := sent(); strings.Count(body, "branchmem:start") != 1 || !strings.Contains(body, "later thought") {
 		t.Fatalf("section not replaced:\n%s", body)
 	}
 }
