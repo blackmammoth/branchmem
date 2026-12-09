@@ -55,7 +55,7 @@ func NotesBranchCheckout() string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(out)
+	return filepath.FromSlash(strings.TrimSpace(out))
 }
 
 func (r *Repo) Tracked() bool { return git.Bool("branchmem.track", false) }

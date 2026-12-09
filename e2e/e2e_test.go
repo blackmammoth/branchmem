@@ -947,7 +947,11 @@ func TestNotesBranchHasNoMemory(t *testing.T) {
 	wt := filepath.Join(e.home, "notes-checkout")
 	e.git("worktree", "add", "-q", wt, "branchmem")
 	tip := e.git("rev-parse", "branchmem")
-	mustContain(t, e.bm("note", "while it is checked out"), "The branchmem branch is checked out in "+wt)
+	// not the whole path, git spells it differently than Go on macOS
+	// (/private/var) and on Windows (long names, forward slashes)
+	out := e.bm("note", "while it is checked out")
+	mustContain(t, out, "The branchmem branch is checked out in ")
+	mustContain(t, out, "notes-checkout, so it gets committed there")
 	if e.git("rev-parse", "branchmem") != tip {
 		t.Fatal("bm moved the notes branch while it was checked out")
 	}
