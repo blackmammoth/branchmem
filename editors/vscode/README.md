@@ -2,6 +2,8 @@
 
 A sidebar for [branchmem](https://github.com/blackmammoth/branchmem). It shows the notes of whatever branch you're on: your own notes and todos, plus the commits and stashes that branchmem logged along the way. When you switch branches it switches with you.
 
+![The sidebar with the notes, todos, commits and a stash of one branch](https://raw.githubusercontent.com/blackmammoth/branchmem/main/docs/sidebar.png)
+
 From the sidebar you can
 
 - add a note or a todo, or attach the screenshot that's on your clipboard

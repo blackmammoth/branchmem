@@ -2,7 +2,7 @@
   "name": "branchmem",
   "displayName": "branchmem: Branch Memory",
   "description": "Sidebar for branchmem. Shows the notes, todos, commits and stashes of the branch you're on.",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "publisher": "blackmammoth",
   "license": "MIT",
   "author": "Haile",
