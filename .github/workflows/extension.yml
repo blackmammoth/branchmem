@@ -68,4 +68,15 @@ jobs:
       # skipped until the OVSX_PAT secret exists
       - name: Open VSX
         if: ${{ !cancelled() && steps.have.outputs.openvsx == 'no' && env.OVSX_PAT != '' }}
-        run: npx --yes ovsx@1 publish branchmem.vsix --skip-duplicate
+        # an upload that open vsx is still holding back (namespace not verified
+        # yet) is not listed, so we land here again. that's not a failure.
+        run: |
+          set +e
+          out=$(npx --yes ovsx@1 publish branchmem.vsix --skip-duplicate 2>&1)
+          code=$?
+          echo "$out"
+          if [ $code -ne 0 ] && echo "$out" | grep -q "is already published"; then
+            echo "already uploaded, waiting for open vsx to show it"
+            exit 0
+          fi
+          exit $code
