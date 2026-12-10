@@ -1,0 +1,71 @@
+name: Extension
+
+# Publishes the VS Code extension when the version in editors/vscode/package.json
+# is one the stores don't have yet. Bump the version, push, done.
+on:
+  push:
+    branches: [main]
+    paths: ["editors/vscode/**", ".github/workflows/extension.yml"]
+  # to try again when one of the two stores failed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # the marketplace takes github's own token for this run, no stored secret
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    env:
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: See which stores have this version
+        id: have
+        run: |
+          publisher=$(node -p "require('./package.json').publisher")
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+
+          marketplace=no
+          if npx --yes @vscode/vsce@4 show "$publisher.$name" --json | node -e '
+            let s = ""
+            process.stdin.on("data", d => s += d).on("end", () => {
+              const versions = JSON.parse(s).versions || []
+              process.exit(versions.some(v => v.version === process.argv[1]) ? 0 : 1)
+            })' "$version"; then
+            marketplace=yes
+          fi
+
+          openvsx=no
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://open-vsx.org/api/$publisher/$name/$version")
+          if [ "$code" = 200 ]; then
+            openvsx=yes
+          fi
+
+          echo "$publisher.$name $version: marketplace=$marketplace openvsx=$openvsx"
+          echo "marketplace=$marketplace" >> "$GITHUB_OUTPUT"
+          echo "openvsx=$openvsx" >> "$GITHUB_OUTPUT"
+
+      - name: Package
+        if: steps.have.outputs.marketplace == 'no' || steps.have.outputs.openvsx == 'no'
+        run: |
+          npm install --no-audit --no-fund
+          npx --yes @vscode/vsce@4 package --no-dependencies --out branchmem.vsix
+
+      - name: VS Code Marketplace
+        if: steps.have.outputs.marketplace == 'no'
+        run: npx --yes @vscode/vsce@4 publish --oidc --skip-duplicate --packagePath branchmem.vsix
+
+      # skipped until the OVSX_PAT secret exists
+      - name: Open VSX
+        if: ${{ !cancelled() && steps.have.outputs.openvsx == 'no' && env.OVSX_PAT != '' }}
+        run: npx --yes ovsx@1 publish branchmem.vsix --skip-duplicate
