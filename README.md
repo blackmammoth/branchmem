@@ -69,7 +69,7 @@ A new branch doesn't start empty. The commits it already has are put in first (e
 - merge commits, but not fast-forwards (those are other people's commits arriving)
 - `git stash`, with your `-m` message if you gave one
 
-Some things I wanted to get right here:
+Some things I wanted to get right here.
 
 - If you amend or rebase, the hashes in the notes are updated. Squashed commits end up as one entry.
 - `git branch -m` takes the notes along to the new name.
@@ -88,7 +88,7 @@ Coding agents have the same problem I have, only worse. Every session starts fro
 
 A skill alone wasn't enough for me. Agents only open a skill when they think they need it, and for everyday coding they almost never did. In one of my repos it got opened in 2 of 39 sessions. So the same command also adds a few lines to the instructions file that each agent loads in every session (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`). It only touches the ones for agents you have installed, keeps what's already in the file, and `bm skill remove` takes the lines out again. `bm skill` by itself tells you whether it's set up and lists the files it wrote.
 
-Notes written by an agent are marked with ✨ so I can tell them apart from mine. That happens whenever `LLM=1` is set:
+Notes written by an agent are marked with ✨ so I can tell them apart from mine. That happens whenever `LLM=1` is set.
 
 ```sh
 LLM=1 bm note "Went with advisory locks, SKIP LOCKED starved the workers"
@@ -104,7 +104,7 @@ gemini mcp add --scope user branchmem bm mcp
 opencode mcp add branchmem --global -- bm mcp
 ```
 
-For Cursor, put this into `~/.cursor/mcp.json`:
+For Cursor, put this into `~/.cursor/mcp.json`.
 
 ```json
 { "mcpServers": { "branchmem": { "command": "bm", "args": ["mcp"] } } }
@@ -116,7 +116,7 @@ For Cursor, put this into `~/.cursor/mcp.json`:
 
 `bm view` shows the list of branches. Start typing to filter it, enter opens a branch. Newest entries are on top, like in `git log`.
 
-Inside a branch:
+Inside a branch you have these keys.
 
 | key | what it does |
 |---|---|
@@ -139,7 +139,7 @@ For scripts there's `bm view <branch> --full`, which prints everything. `--rever
 
 There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it. A Branches section lists every branch that has notes, and clicking one shows its notes without checking it out. The `...` menu has "Set Up AI Agents", which does the same as `bm skill add`. If you install the extension before `bm`, the sidebar offers to install it for you.
 
-It's on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=blackmammoth.branchmem) as "Branch Memory". Or from a terminal:
+It's on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=blackmammoth.branchmem) as "Branch Memory". Or install it from a terminal.
 
 ```sh
 code --install-extension blackmammoth.branchmem
@@ -196,7 +196,7 @@ bm pr            # prints the branch's notes as a collapsible markdown block
 bm pr --update   # puts that block into the PR description (needs the gh cli)
 ```
 
-If the notes are tracked, a workflow can do this for every PR:
+If the notes are tracked, a workflow can do this for every PR.
 
 ```yaml
 # .github/workflows/decision-log.yml
@@ -214,7 +214,7 @@ jobs:
 
 ## Why not git notes, or a file in the repo?
 
-**Better commit messages.** A commit message says what changed. What I forget is the stuff that never made it into a commit: the approach I spent two hours on and threw away, or why the obvious fix was wrong. There is no commit to write that on.
+**Better commit messages.** A commit message says what changed. What I forget is the stuff that never made it into a commit, like the approach I spent two hours on and threw away, or why the obvious fix was wrong. There is no commit to write that on.
 
 **git notes.** They hang off a commit, and I want to write things down before there is one. Often there never is one. They also get left behind by a rebase unless you set `notes.rewriteRef`, and git doesn't push or fetch them unless you tell it to.
 
