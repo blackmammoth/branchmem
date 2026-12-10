@@ -8,7 +8,9 @@ From the sidebar you can
 - click a commit or a stash to open all of its changes in one diff view
 - tick todos off, and filter the list down to only the todos
 - look at another branch's notes without checking it out, from the Branches section
+- right-click an entry to copy its text or its commit hash
+- have your AI coding agents write their decisions into the notes: "Set Up AI Agents" in the `...` menu
 
-You need the `bm` command for any of this, see [install](https://github.com/blackmammoth/branchmem#install). If `bm` isn't on your PATH, point the `branchmem.path` setting at it.
+The notes themselves are kept by the `bm` command. If it isn't installed yet, the sidebar says so and has an Install button that runs the install in a terminal. Other ways to get it are in the [install guide](https://github.com/blackmammoth/branchmem#install). If `bm` is installed but not on your PATH, point the `branchmem.path` setting at it.
 
 MIT licensed.

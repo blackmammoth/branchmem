@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { execFile } from "child_process";
 import { promises as fs, watch as fsWatch, FSWatcher } from "fs";
+import * as os from "os";
 import * as path from "path";
 import { randomUUID } from "crypto";
 
@@ -11,6 +12,8 @@ interface GitRepository {
   state: { HEAD?: { name?: string; commit?: string }; onDidChange: vscode.Event<void> };
 }
 interface GitAPI {
+  state: "uninitialized" | "initialized";
+  onDidChangeState: vscode.Event<string>;
   repositories: GitRepository[];
   onDidOpenRepository: vscode.Event<GitRepository>;
   getRepository(uri: vscode.Uri): GitRepository | null;
@@ -78,15 +81,28 @@ class Memory {
   async bm(args: string[]): Promise<string> {
     const repo = this.repo();
     if (!repo) throw new Error("Open a folder with a git repository first.");
+    return this.exec(args, repo.rootUri.fsPath);
+  }
+
+  // for the commands that aren't about a repo, like "bm skill"
+  bmAnywhere(args: string[]): Promise<string> {
+    return this.exec(args, this.repo()?.rootUri.fsPath ?? os.homedir());
+  }
+
+  private async exec(args: string[], cwd: string): Promise<string> {
     try {
-      return await run(this.bmPath, args, repo.rootUri.fsPath);
+      return await run(this.bmPath, args, cwd);
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (process.platform === "win32" && this.bmPath === "bm" && (code === "ENOENT" || code === "EINVAL")) {
-        return run("bm.exe", args, repo.rootUri.fsPath);
+        return run("bm.exe", args, cwd);
       }
       throw e;
     }
+  }
+
+  gitReady(): boolean {
+    return this.git.state === "initialized";
   }
 
   gitRun(args: string[]): Promise<string> {
@@ -116,9 +132,10 @@ class Memory {
 
 type Node = { day: string; index: number; entries: Entry[] } | { entry: Entry };
 
+// todos get a checkbox instead of an icon
 const ICONS: Record<Entry["kind"], string> = {
   note: "note",
-  todo: "circle-large-outline",
+  todo: "checklist",
   commit: "git-commit",
   stash: "archive",
   image: "file-media",
@@ -143,7 +160,9 @@ class MemoryTree implements vscode.TreeDataProvider<Node> {
   private changed = new vscode.EventEmitter<Node | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   current?: BranchMemory;
+  state: ViewState = "loading";
   onLoad: (branch: string | undefined) => void = () => {};
+  onState: (state: ViewState, problem?: string) => void = () => {};
   onRefresh: () => void = () => {};
   todosOnly = false;
   // branch picked in the Branches section. undefined = follow the checkout
@@ -167,26 +186,34 @@ class MemoryTree implements vscode.TreeDataProvider<Node> {
 
   async getChildren(node?: Node): Promise<Node[]> {
     if (node) return "day" in node ? node.entries.map((entry) => ({ entry })) : [];
-    // the notes branch has no notes of its own, show the hint instead
+    // Each of these has its own text in the empty view (viewsWelcome in
+    // package.json) that says what to do next.
+    const nothing = (state: ViewState, problem?: string): Node[] => {
+      this.state = state;
+      this.current = undefined;
+      this.onState(state, problem);
+      this.onLoad(undefined);
+      return [];
+    };
+    if (!this.memory.repo()) {
+      if (!this.memory.gitReady()) return nothing("loading");
+      return nothing(vscode.workspace.workspaceFolders?.length ? "noRepo" : "noFolder");
+    }
     const head = this.memory.head();
     if (this.pinned === head) this.pinned = undefined;
-    if (!this.pinned && head === NOTES_BRANCH) {
-      setContext({ ready: false, missing: false, onNotesBranch: true });
-      this.current = undefined;
-      this.onLoad(head);
-      return [];
-    }
+    if (!this.pinned && !head) return nothing("detached");
+    // the notes branch has no notes of its own
+    if (!this.pinned && head === NOTES_BRANCH) return nothing("notesBranch");
     let mem: BranchMemory | undefined;
     try {
       mem = await this.memory.load(this.shown());
-      setContext({ ready: true, missing: false, onNotesBranch: false });
     } catch (e) {
       const code = (e as { code?: string }).code;
-      setContext({ ready: false, missing: code === "ENOENT" || code === "EINVAL", onNotesBranch: false });
-      if (code !== "ENOENT" && code !== "EINVAL") vscode.window.setStatusBarMessage("Branch Memory: " + (e as Error).message, 5000);
-      this.current = undefined;
-      return [];
+      if (code === "ENOENT" || code === "EINVAL") return nothing("missing");
+      return nothing("error", (e as Error).message);
     }
+    this.state = "ready";
+    this.onState("ready");
     this.current = mem;
     this.onLoad(this.shown());
     if (!mem || mem.entries.length === 0) return [];
@@ -219,7 +246,14 @@ class MemoryTree implements vscode.TreeDataProvider<Node> {
     item.id = `entry:${branch}:${e.line}`; // lines don't move, notes only get appended
     const when = e.time ? timeLabel(new Date(e.time)) : "";
     item.description = [e.hash, when].filter(Boolean).join(" · ");
-    item.iconPath = new vscode.ThemeIcon(e.kind === "todo" && e.done ? "pass-filled" : ICONS[e.kind]);
+    if (e.kind === "todo") {
+      item.checkboxState = {
+        state: e.done ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked,
+        tooltip: e.done ? "Done. Untick to reopen it" : "Tick when it's done",
+      };
+    } else {
+      item.iconPath = new vscode.ThemeIcon(ICONS[e.kind]);
+    }
     item.contextValue = e.kind === "todo" ? (e.done ? "todo-done" : "todo") : e.kind;
     const tip = new vscode.MarkdownString();
     if (e.time) tip.appendMarkdown(`*${new Date(e.time).toLocaleString()}*\n\n`);
@@ -258,7 +292,7 @@ class BranchTree implements vscode.TreeDataProvider<BranchRow> {
     const item = new vscode.TreeItem(b.name);
     item.id = `branch:${b.name}`;
     const parts: string[] = [];
-    if (b.current) parts.push("checked out");
+    if (b.current) parts.push("current");
     if (b.deleted) parts.push("deleted");
     parts.push(b.entries === 0 ? "no notes yet" : b.entries === 1 ? "1 entry" : `${b.entries} entries`);
     if (b.openTodos > 0) parts.push(b.openTodos === 1 ? "1 todo" : `${b.openTodos} todos`);
@@ -273,8 +307,9 @@ class BranchTree implements vscode.TreeDataProvider<BranchRow> {
 // where "bm track" keeps the notes
 const NOTES_BRANCH = "branchmem";
 
-type ViewState = { ready: boolean; missing: boolean; onNotesBranch: boolean };
-let setContext = (_: ViewState) => {};
+// What the notes view is showing. Everything but "ready" is an empty view
+// with a text that says what to do about it.
+type ViewState = "loading" | "noFolder" | "noRepo" | "detached" | "notesBranch" | "missing" | "error" | "ready";
 
 async function openDiff(memory: Memory, e: Entry) {
   const repo = memory.repo();
@@ -473,28 +508,43 @@ async function openEntry(memory: Memory, tree: MemoryTree, e: Entry) {
   if ((e.kind === "image" || e.kind === "file") && e.path) {
     return vscode.commands.executeCommand("vscode.open", vscode.Uri.file(e.path));
   }
+  return revealInFile(tree, e);
+}
+
+function entryOf(view: vscode.TreeView<Node>, arg?: Node | Entry): Entry | undefined {
+  // normally we get the clicked row, fall back to the selection just in case
+  const node = arg ?? view.selection[0];
+  if (!node || "day" in node) return undefined;
+  return "entry" in node ? node.entry : node;
+}
+
+// setTodo ticks a todo or unticks it. done undefined flips it.
+async function setTodo(tree: MemoryTree, e: Entry | undefined, done?: boolean) {
   const file = tree.current?.file;
-  if (!file) return;
+  if (!file || !e || e.kind !== "todo") return;
+  const text = await fs.readFile(file, "utf8");
+  const lines = text.split("\n");
+  const line = lines[e.line] ?? "";
+  const next = line.replace(/^- \[( |x|X)\]/, (_m, mark: string) => ((done ?? mark === " ") ? "- [x]" : "- [ ]"));
+  if (next !== line) {
+    lines[e.line] = next;
+    await fs.writeFile(file, lines.join("\n"), "utf8");
+  }
+  tree.refresh();
+}
+
+async function revealInFile(tree: MemoryTree, e: Entry | undefined) {
+  const file = tree.current?.file;
+  if (!file || !e) return;
   const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
   const pos = new vscode.Position(e.line, 0);
   await vscode.window.showTextDocument(doc, { selection: new vscode.Range(pos, pos), preview: true });
 }
 
-async function toggleTodo(tree: MemoryTree, view: vscode.TreeView<Node>, arg?: Node | Entry) {
-  // normally we get the clicked row, fall back to the selection just in case
-  const node = arg ?? view.selection[0];
-  if (!node || "day" in node) return;
-  const e = "entry" in node ? node.entry : node;
-  const file = tree.current?.file;
-  if (!file || e.kind !== "todo") return;
-  const text = await fs.readFile(file, "utf8");
-  const lines = text.split("\n");
-  const line = lines[e.line] ?? "";
-  const next = line.replace(/^- \[( |x|X)\]/, (_m, mark: string) => (mark === " " ? "- [x]" : "- [ ]"));
-  if (next === line) return;
-  lines[e.line] = next;
-  await fs.writeFile(file, lines.join("\n"), "utf8");
-  tree.refresh();
+async function copy(text: string | undefined, what: string) {
+  if (!text) return;
+  await vscode.env.clipboard.writeText(text);
+  vscode.window.setStatusBarMessage(`$(check) ${what} copied`, 2000);
 }
 
 async function add(memory: Memory, tree: MemoryTree, kind: "note" | "todo") {
@@ -537,6 +587,98 @@ async function attachClipboard(memory: Memory, tree: MemoryTree) {
   tree.refresh();
 }
 
+// The agents part: "bm skill add" teaches Claude Code, Codex and the others
+// to read a branch's notes and to write their own. It's a machine-wide
+// setting, not one of this repo.
+
+const AGENTS = "Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and OpenCode";
+
+async function agentsInstalled(memory: Memory): Promise<boolean> {
+  try {
+    return !!(JSON.parse(await memory.bmAnywhere(["skill", "--json"])) as { installed?: boolean }).installed;
+  } catch {
+    return false; // no bm, or one from before "bm skill" could say
+  }
+}
+
+async function agentsSetup(memory: Memory, log: vscode.LogOutputChannel): Promise<boolean> {
+  const go = "Set Up";
+  const pick = await vscode.window.showInformationMessage(
+    "Let your AI coding agents use Branch Memory?",
+    {
+      modal: true,
+      detail:
+        `${AGENTS} will read a branch's notes before they start working, and write down what they decide as they go. Their notes are marked ✨.\n\n` +
+        "This adds a small skill and a few lines of instructions to the agents' own settings in your home folder. You can turn it off again from the same menu.",
+    },
+    go
+  );
+  if (pick !== go) return false;
+  try {
+    const out = await memory.bmAnywhere(["skill", "add"]);
+    log.info(out.trim());
+    vscode.window
+      .showInformationMessage("AI agents are set up. Open a new agent session for it to take effect.", "Show What Changed")
+      .then((p) => p && log.show());
+    return true;
+  } catch (e) {
+    vscode.window.showErrorMessage(`Couldn't set up AI agents: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+async function agentsRemove(memory: Memory, log: vscode.LogOutputChannel): Promise<boolean> {
+  const go = "Turn Off";
+  const pick = await vscode.window.showWarningMessage(
+    "Stop AI agents from using Branch Memory?",
+    {
+      modal: true,
+      detail: "This removes the skill and the instructions that were added for them. The notes they already wrote stay where they are.",
+    },
+    go
+  );
+  if (pick !== go) return false;
+  try {
+    log.info((await memory.bmAnywhere(["skill", "remove"])).trim());
+    vscode.window.showInformationMessage("AI agents no longer read or write notes.");
+    return true;
+  } catch (e) {
+    vscode.window.showErrorMessage(`Couldn't turn it off: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+// install offers the ways to get bm that fit this machine and runs the one
+// that was picked in a terminal, where its output can be seen.
+async function install(): Promise<boolean> {
+  const win = process.platform === "win32";
+  const raw = "https://raw.githubusercontent.com/blackmammoth/branchmem/main";
+  const ways: (vscode.QuickPickItem & { run?: string })[] = [
+    win
+      ? { label: "Install script", description: "PowerShell", run: `irm ${raw}/install.ps1 | iex` }
+      : { label: "Install script", description: "puts bm in ~/.local/bin", run: `curl -fsSL ${raw}/install.sh | sh` },
+    { label: "npm", run: "npm install -g branchmem" },
+    win
+      ? { label: "Scoop", run: "scoop bucket add blackmammoth https://github.com/blackmammoth/scoop-bucket; scoop install branchmem" }
+      : { label: "Homebrew", run: "brew install --cask blackmammoth/tap/branchmem" },
+    { label: "Other ways", description: "opens the install guide" },
+  ];
+  for (const w of ways) if (w.run) w.detail = w.run;
+  const pick = await vscode.window.showQuickPick(ways, {
+    title: "Install bm",
+    placeHolder: "The command runs in a terminal here, so you can see what it does",
+  });
+  if (!pick) return false;
+  if (!pick.run) {
+    vscode.env.openExternal(vscode.Uri.parse("https://github.com/blackmammoth/branchmem#install"));
+    return false;
+  }
+  const term = vscode.window.createTerminal("Install bm");
+  term.show();
+  term.sendText(pick.run);
+  return true;
+}
+
 export async function activate(ctx: vscode.ExtensionContext) {
   const ext = vscode.extensions.getExtension("vscode.git");
   if (!ext) return;
@@ -544,18 +686,25 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const git: GitAPI = gitExt.getAPI(1);
   const memory = new Memory(git);
   memory.configure();
+  const log = vscode.window.createOutputChannel("Branch Memory", { log: true });
   const tree = new MemoryTree(memory);
-  const view = vscode.window.createTreeView("branchmem.memory", { treeDataProvider: tree });
+  // manual: ticking a todo shouldn't tick anything else
+  const view = vscode.window.createTreeView("branchmem.memory", { treeDataProvider: tree, manageCheckboxStateManually: true });
   const branches = new BranchTree(memory, tree);
   const branchView = vscode.window.createTreeView("branchmem.branches", { treeDataProvider: branches });
+  const context = (key: string, value: unknown) => vscode.commands.executeCommand("setContext", `branchmem.${key}`, value);
   tree.onRefresh = () => branches.refresh();
   tree.onLoad = (branch) => {
     const parts = branch ? [branch] : [];
     if (branch && tree.pinned) parts.push("not checked out");
     if (branch && tree.todosOnly) parts.push("todos only");
     view.description = parts.join(" · ");
-    branchView.description = branch;
-    vscode.commands.executeCommand("setContext", "branchmem.pinned", !!tree.pinned);
+    context("pinned", !!tree.pinned);
+  };
+  tree.onState = (state, problem) => {
+    context("state", state);
+    view.message = state === "error" ? `Couldn't read the notes: ${problem}` : undefined;
+    if (state === "error") log.error(problem ?? "");
   };
   const showBranch = (name?: string) => {
     tree.pinned = name && name !== memory.head() ? name : undefined;
@@ -564,17 +713,35 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const setTodosOnly = (on: boolean) => {
     tree.todosOnly = on;
     ctx.workspaceState.update("branchmem.todosOnly", on);
-    vscode.commands.executeCommand("setContext", "branchmem.todosOnly", on);
+    context("todosOnly", on);
     tree.refresh();
   };
   setTodosOnly(ctx.workspaceState.get<boolean>("branchmem.todosOnly", false));
-  setContext = ({ ready, missing, onNotesBranch }) => {
-    vscode.commands.executeCommand("setContext", "branchmem.ready", ready);
-    vscode.commands.executeCommand("setContext", "branchmem.missing", missing);
-    vscode.commands.executeCommand("setContext", "branchmem.onNotesBranch", onNotesBranch);
+  context("state", "loading");
+
+  let agents = false;
+  const checkAgents = async () => {
+    agents = await agentsInstalled(memory);
+    context("agents", agents);
+  };
+  checkAgents();
+
+  // after "Install bm" the view can't know when the terminal is done, so
+  // look again every few seconds for a while
+  let waiting: NodeJS.Timeout | undefined;
+  const waitForBm = () => {
+    clearInterval(waiting);
+    let left = 60;
+    waiting = setInterval(() => {
+      if (tree.state !== "missing" || --left <= 0) {
+        clearInterval(waiting);
+        checkAgents();
+        return;
+      }
+      tree.refresh();
+    }, 3000);
   };
 
-  const log = vscode.window.createOutputChannel("Branch Memory", { log: true });
   const windowId = randomUUID();
   ctx.environmentVariableCollection.persistent = false;
   ctx.environmentVariableCollection.description = "Lets bm open commit diffs in this window.";
@@ -590,18 +757,31 @@ export async function activate(ctx: vscode.ExtensionContext) {
   ctx.subscriptions.push(
     view,
     branchView,
+    { dispose: () => clearInterval(waiting) },
+    view.onDidChangeCheckboxState(async (e) => {
+      for (const [node, state] of e.items) {
+        if ("entry" in node) await setTodo(tree, node.entry, state === vscode.TreeItemCheckboxState.Checked);
+      }
+    }),
     vscode.commands.registerCommand("branchmem.showBranch", (name?: string) => showBranch(name)),
     vscode.commands.registerCommand("branchmem.showCurrentBranch", () => showBranch()),
     git.onDidOpenRepository((r) => {
       watch(r);
       tree.refresh();
     }),
-    vscode.window.onDidChangeWindowState((s) => s.focused && tree.refresh()),
+    git.onDidChangeState(() => tree.refresh()),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => tree.refresh()),
+    vscode.window.onDidChangeWindowState((s) => {
+      if (!s.focused) return;
+      tree.refresh();
+      checkAgents();
+    }),
     vscode.window.onDidChangeActiveTextEditor(() => tree.refresh()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("branchmem.path")) {
         memory.configure();
         tree.refresh();
+        checkAgents();
       }
     }),
     vscode.workspace.onDidSaveTextDocument((d) => d.uri.fsPath === tree.current?.file && tree.refresh()),
@@ -610,11 +790,26 @@ export async function activate(ctx: vscode.ExtensionContext) {
     vscode.commands.registerCommand("branchmem.addNote", () => add(memory, tree, "note")),
     vscode.commands.registerCommand("branchmem.addTodo", () => add(memory, tree, "todo")),
     vscode.commands.registerCommand("branchmem.attachClipboard", () => attachClipboard(memory, tree)),
-    vscode.commands.registerCommand("branchmem.refresh", () => tree.refresh()),
+    vscode.commands.registerCommand("branchmem.refresh", () => {
+      tree.refresh();
+      checkAgents();
+    }),
     vscode.commands.registerCommand("branchmem.showTodos", () => setTodosOnly(true)),
     vscode.commands.registerCommand("branchmem.showAll", () => setTodosOnly(false)),
     vscode.commands.registerCommand("branchmem.open", (e: Entry) => openEntry(memory, tree, e)),
-    vscode.commands.registerCommand("branchmem.toggleTodo", (n?: Node) => toggleTodo(tree, view, n)),
+    vscode.commands.registerCommand("branchmem.toggleTodo", (n?: Node) => setTodo(tree, entryOf(view, n))),
+    vscode.commands.registerCommand("branchmem.revealInFile", (n?: Node) => revealInFile(tree, entryOf(view, n))),
+    vscode.commands.registerCommand("branchmem.copyText", (n?: Node) => copy(entryOf(view, n)?.text, "Text")),
+    vscode.commands.registerCommand("branchmem.copyHash", (n?: Node) => copy(entryOf(view, n)?.hash, "Hash")),
+    vscode.commands.registerCommand("branchmem.agentsSetup", async () => {
+      if (await agentsSetup(memory, log)) await checkAgents();
+    }),
+    vscode.commands.registerCommand("branchmem.agentsRemove", async () => {
+      if (await agentsRemove(memory, log)) await checkAgents();
+    }),
+    vscode.commands.registerCommand("branchmem.install", async () => {
+      if (await install()) waitForBm();
+    }),
     vscode.commands.registerCommand("branchmem.openFile", async () => {
       const file = tree.current?.file;
       if (!file) return;
@@ -629,7 +824,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
   );
   tree.refresh();
   // only used by tests
-  return { shown: () => tree.current?.branch, pinned: () => tree.pinned };
+  return { shown: () => tree.current?.branch, pinned: () => tree.pinned, state: () => tree.state, agents: () => agents };
 }
 
 export function deactivate() {}

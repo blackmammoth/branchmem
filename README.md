@@ -52,6 +52,8 @@ bm view <branch>           open one branch
 bm search redis timeout    search the notes of every branch
 ```
 
+Running `bm` alone lists every command, and `bm view -h` (or any other command with `-h`) shows what that one can do.
+
 A new branch doesn't start empty. The commits it already has are put in first (everything since it left your main branch, 50 at most).
 
 ### What gets logged without you doing anything
@@ -156,7 +158,7 @@ Coding agents have the same problem I have, only worse. Every session starts fro
 
 `bm skill add` installs a small skill. It tells the agent to read `bm context` when it starts working on a branch, and to write a note before it makes a decision that matters. The skill goes into `~/.claude/skills` for Claude Code and into `~/.agents/skills`, which is where Codex, Cursor, Gemini CLI, Copilot and OpenCode look.
 
-A skill alone wasn't enough for me. Agents only open a skill when they think they need it, and for everyday coding they almost never did. So the same command also adds a few lines to the instructions file that each agent loads in every session (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`). It only touches the ones for agents you have installed, keeps what's already in the file, and `bm skill remove` takes the lines out again.
+A skill alone wasn't enough for me. Agents only open a skill when they think they need it, and for everyday coding they almost never did. So the same command also adds a few lines to the instructions file that each agent loads in every session (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`). It only touches the ones for agents you have installed, keeps what's already in the file, and `bm skill remove` takes the lines out again. `bm skill` by itself tells you whether it's set up and lists the files it wrote.
 
 Notes written by an agent are marked with ✨ so I can tell them apart from mine. That happens whenever `LLM=1` is set:
 
@@ -181,7 +183,7 @@ For Cursor, put this into `~/.cursor/mcp.json`:
 
 ## VS Code extension
 
-There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it. A Branches section lists every branch that has notes, and clicking one shows its notes without checking it out.
+There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it. A Branches section lists every branch that has notes, and clicking one shows its notes without checking it out. The `...` menu has "Set Up AI Agents", which does the same as `bm skill add`. If you install the extension before `bm`, the sidebar offers to install it for you.
 
 It's on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=blackmammoth.branchmem) as "Branch Memory". Or from a terminal:
 

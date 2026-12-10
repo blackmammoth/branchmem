@@ -2,7 +2,7 @@
   "name": "branchmem",
   "displayName": "branchmem: Branch Memory",
   "description": "Sidebar for branchmem. Shows the notes, todos, commits and stashes of the branch you're on.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "blackmammoth",
   "license": "MIT",
   "author": "Haile",
@@ -46,42 +46,63 @@
     "views": {
       "branchmem": [
         {
+          "id": "branchmem.memory",
+          "name": "Notes",
+          "icon": "media/activity.svg"
+        },
+        {
           "id": "branchmem.branches",
           "name": "Branches",
           "icon": "media/activity.svg",
           "visibility": "collapsed"
-        },
-        {
-          "id": "branchmem.memory",
-          "name": "Branch Memory",
-          "icon": "media/activity.svg"
         }
       ]
     },
     "viewsWelcome": [
       {
         "view": "branchmem.memory",
-        "contents": "You're on the branchmem branch. That's only where the notes are stored, there is nothing to do here. Switch back to one of your own branches to see its notes.\n[Switch Branch](command:git.checkout)",
-        "when": "branchmem.onNotesBranch"
+        "when": "branchmem.state == 'noFolder'",
+        "contents": "Open a folder that's a git repository to see the notes of its branches.\n[Open Folder](command:vscode.openFolder)"
       },
       {
         "view": "branchmem.memory",
-        "contents": "No notes on this branch yet.\n[Add a note](command:branchmem.addNote)\nCommits and stashes appear here automatically.",
-        "when": "branchmem.ready && !branchmem.todosOnly"
+        "when": "branchmem.state == 'noRepo'",
+        "contents": "This folder isn't a git repository. Notes belong to a git branch, so there's nothing to show yet.\n[Initialize Repository](command:git.init)"
       },
       {
         "view": "branchmem.memory",
-        "contents": "No todos on this branch.\n[Add a todo](command:branchmem.addTodo)\n[Show everything](command:branchmem.showAll)",
-        "when": "branchmem.ready && branchmem.todosOnly"
+        "when": "branchmem.state == 'detached'",
+        "contents": "You're not on a branch right now (detached HEAD), and notes belong to a branch.\n[Switch Branch](command:git.checkout)"
       },
       {
         "view": "branchmem.memory",
-        "contents": "branchmem's bm command wasn't found.\n[Install branchmem](https://github.com/blackmammoth/branchmem#install)\nAlready installed? Set its path in [Settings](command:workbench.action.openSettings?%22branchmem.path%22).",
-        "when": "branchmem.missing"
+        "when": "branchmem.state == 'notesBranch'",
+        "contents": "You're on the branchmem branch. That's only where the notes are stored, there is nothing to do here. Switch back to one of your own branches to see its notes.\n[Switch Branch](command:git.checkout)"
+      },
+      {
+        "view": "branchmem.memory",
+        "when": "branchmem.state == 'missing'",
+        "contents": "This sidebar shows the notes that the bm command keeps for every git branch. bm isn't installed yet.\n[Install bm](command:branchmem.install)\nAlready installed? [Check again](command:branchmem.refresh), or set its path in [Settings](command:workbench.action.openSettings?%22branchmem.path%22)."
+      },
+      {
+        "view": "branchmem.memory",
+        "when": "branchmem.state == 'ready' && !branchmem.todosOnly",
+        "contents": "No notes on this branch yet.\n[Add a Note](command:branchmem.addNote)\nCommits and stashes show up here on their own."
+      },
+      {
+        "view": "branchmem.memory",
+        "when": "branchmem.state == 'ready' && !branchmem.todosOnly && !branchmem.agents",
+        "contents": "Working with an AI coding agent? [Set it up](command:branchmem.agentsSetup) to write down what it decides here too."
+      },
+      {
+        "view": "branchmem.memory",
+        "when": "branchmem.state == 'ready' && branchmem.todosOnly",
+        "contents": "No todos on this branch.\n[Add a Todo](command:branchmem.addTodo)\n[Show Everything](command:branchmem.showAll)"
       },
       {
         "view": "branchmem.branches",
-        "contents": "No branch has notes yet.\n[Add a note](command:branchmem.addNote)"
+        "when": "branchmem.state == 'ready'",
+        "contents": "No branch has notes yet.\n[Add a Note](command:branchmem.addNote)"
       }
     ],
     "commands": [
@@ -89,7 +110,7 @@
         "command": "branchmem.addNote",
         "title": "Add Note",
         "category": "Branch Memory",
-        "icon": "$(edit)"
+        "icon": "$(add)"
       },
       {
         "command": "branchmem.addTodo",
@@ -116,10 +137,10 @@
         "icon": "$(filter-filled)"
       },
       {
-        "command": "branchmem.refresh",
-        "title": "Refresh",
+        "command": "branchmem.showCurrentBranch",
+        "title": "Back to the Current Branch",
         "category": "Branch Memory",
-        "icon": "$(refresh)"
+        "icon": "$(target)"
       },
       {
         "command": "branchmem.openFile",
@@ -128,26 +149,55 @@
         "icon": "$(go-to-file)"
       },
       {
+        "command": "branchmem.agentsSetup",
+        "title": "Set Up AI Agents…",
+        "category": "Branch Memory"
+      },
+      {
+        "command": "branchmem.agentsRemove",
+        "title": "Turn Off AI Agent Notes…",
+        "category": "Branch Memory"
+      },
+      {
+        "command": "branchmem.install",
+        "title": "Install bm",
+        "category": "Branch Memory"
+      },
+      {
+        "command": "branchmem.refresh",
+        "title": "Refresh",
+        "category": "Branch Memory",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "branchmem.open",
         "title": "Open",
         "category": "Branch Memory"
       },
       {
+        "command": "branchmem.revealInFile",
+        "title": "Show in Notes File",
+        "category": "Branch Memory"
+      },
+      {
+        "command": "branchmem.copyText",
+        "title": "Copy Text",
+        "category": "Branch Memory"
+      },
+      {
+        "command": "branchmem.copyHash",
+        "title": "Copy Commit Hash",
+        "category": "Branch Memory"
+      },
+      {
         "command": "branchmem.toggleTodo",
         "title": "Toggle Done",
-        "category": "Branch Memory",
-        "icon": "$(check)"
+        "category": "Branch Memory"
       },
       {
         "command": "branchmem.showBranch",
         "title": "Show Notes of Branch",
         "category": "Branch Memory"
-      },
-      {
-        "command": "branchmem.showCurrentBranch",
-        "title": "Back to the Checked-Out Branch",
-        "category": "Branch Memory",
-        "icon": "$(target)"
       }
     ],
     "menus": {
@@ -159,45 +209,65 @@
         },
         {
           "command": "branchmem.addNote",
-          "when": "view == branchmem.memory",
+          "when": "view == branchmem.memory && branchmem.state == 'ready'",
           "group": "navigation@1"
         },
         {
           "command": "branchmem.addTodo",
-          "when": "view == branchmem.memory",
+          "when": "view == branchmem.memory && branchmem.state == 'ready'",
           "group": "navigation@2"
         },
         {
-          "command": "branchmem.attachClipboard",
-          "when": "view == branchmem.memory",
+          "command": "branchmem.showTodos",
+          "when": "view == branchmem.memory && branchmem.state == 'ready' && !branchmem.todosOnly",
           "group": "navigation@3"
         },
         {
-          "command": "branchmem.showTodos",
-          "when": "view == branchmem.memory && !branchmem.todosOnly",
-          "group": "navigation@4"
+          "command": "branchmem.showAll",
+          "when": "view == branchmem.memory && branchmem.state == 'ready' && branchmem.todosOnly",
+          "group": "navigation@3"
         },
         {
-          "command": "branchmem.showAll",
-          "when": "view == branchmem.memory && branchmem.todosOnly",
-          "group": "navigation@4"
+          "command": "branchmem.attachClipboard",
+          "when": "view == branchmem.memory && branchmem.state == 'ready'",
+          "group": "1_file@1"
+        },
+        {
+          "command": "branchmem.openFile",
+          "when": "view == branchmem.memory && branchmem.state == 'ready'",
+          "group": "1_file@2"
+        },
+        {
+          "command": "branchmem.agentsSetup",
+          "when": "view == branchmem.memory && branchmem.state != 'missing' && !branchmem.agents",
+          "group": "2_agents"
+        },
+        {
+          "command": "branchmem.agentsRemove",
+          "when": "view == branchmem.memory && branchmem.state != 'missing' && branchmem.agents",
+          "group": "2_agents"
         },
         {
           "command": "branchmem.refresh",
           "when": "view == branchmem.memory",
-          "group": "navigation@5"
-        },
-        {
-          "command": "branchmem.openFile",
-          "when": "view == branchmem.memory",
-          "group": "2_file"
+          "group": "9_refresh"
         }
       ],
       "view/item/context": [
         {
-          "command": "branchmem.toggleTodo",
-          "when": "view == branchmem.memory && viewItem =~ /^todo/",
-          "group": "inline"
+          "command": "branchmem.copyText",
+          "when": "view == branchmem.memory && viewItem != day",
+          "group": "1_copy@1"
+        },
+        {
+          "command": "branchmem.copyHash",
+          "when": "view == branchmem.memory && viewItem =~ /^(commit|stash)$/",
+          "group": "1_copy@2"
+        },
+        {
+          "command": "branchmem.revealInFile",
+          "when": "view == branchmem.memory && viewItem != day",
+          "group": "2_file"
         }
       ],
       "commandPalette": [
@@ -210,6 +280,22 @@
           "when": "false"
         },
         {
+          "command": "branchmem.revealInFile",
+          "when": "false"
+        },
+        {
+          "command": "branchmem.copyText",
+          "when": "false"
+        },
+        {
+          "command": "branchmem.copyHash",
+          "when": "false"
+        },
+        {
+          "command": "branchmem.showBranch",
+          "when": "false"
+        },
+        {
           "command": "branchmem.showTodos",
           "when": "!branchmem.todosOnly"
         },
@@ -218,12 +304,20 @@
           "when": "branchmem.todosOnly"
         },
         {
-          "command": "branchmem.showBranch",
-          "when": "false"
-        },
-        {
           "command": "branchmem.showCurrentBranch",
           "when": "branchmem.pinned"
+        },
+        {
+          "command": "branchmem.agentsSetup",
+          "when": "!branchmem.agents"
+        },
+        {
+          "command": "branchmem.agentsRemove",
+          "when": "branchmem.agents"
+        },
+        {
+          "command": "branchmem.install",
+          "when": "branchmem.state == 'missing'"
         }
       ]
     },
