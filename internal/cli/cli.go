@@ -25,24 +25,6 @@ import (
 // Version is set with -ldflags at build time, see the Makefile.
 var Version = "dev"
 
-const usage = `bm - a memory for every git branch
-
-  bm note "text"                 add a note (no text opens your editor)
-  bm todo "text"                 add a todo
-  bm attach <file> ["caption"]   attach an image or file (--clipboard: a screenshot)
-  bm view [branch]               browse notes (--todos only todos, --full prints all)
-  bm search "words" [--all]      find notes in every branch (--all: every repo)
-  bm pr [--update]               this branch's decision log for its pull request
-  bm context [branch]            this branch's memory as plain text, for AI agents
-
-  bm config date on|off          include dates in new entries (default: on)
-  bm track | untrack             share notes through a "branchmem" git branch
-  bm skill add | remove          teach AI coding agents to read and add notes
-  bm uninstall [--delete-notes]  remove bm's git hooks from this repo
-
-Commits and stashes are added automatically.
-`
-
 // userError is printed as it is. Other errors get tidied up a little first.
 type userError struct{ msg string }
 
@@ -78,21 +60,20 @@ func newRoot(out io.Writer) *cobra.Command {
 		Args:          cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return fail("Unknown command %q. Run bm to see all commands.", args[0])
+				return unknownCommand(cmd, args[0])
 			}
-			fmt.Fprint(out, usage)
+			printHelp(out, usage)
 			return nil
 		},
 	}
+	root.SuggestionsMinimumDistance = 2
 	root.SetOut(out)
-	root.SetHelpFunc(func(*cobra.Command, []string) { fmt.Fprint(out, usage) })
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return fail("%s. Run bm to see all commands.", strings.TrimSuffix(err.Error(), "."))
-	})
+	root.SetHelpFunc(helpFunc(out))
+	root.SetFlagErrorFunc(flagError)
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(
 		noteCmd(out), todoCmd(out), attachCmd(out), viewCmd(out), searchCmd(out), prCmd(out), contextCmd(out), mcpCmd(),
-		configCmd(out), trackCmd(out), untrackCmd(out), skillCmd(out), uninstallCmd(out), hookCmd(),
+		configCmd(out), trackCmd(out), untrackCmd(out), skillCmd(out), uninstallCmd(out), versionCmd(out), hookCmd(),
 	)
 	return root
 }
@@ -203,6 +184,9 @@ func noteCmd(out io.Writer) *cobra.Command {
 		DisableFlagsInUseLine: true,
 		DisableFlagParsing:    true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if wantsHelp(args) {
+				return cmd.Help()
+			}
 			s, err := open()
 			if err != nil {
 				return err
@@ -265,6 +249,9 @@ func todoCmd(out io.Writer) *cobra.Command {
 		Use:                `todo "text"`,
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if wantsHelp(args) {
+				return cmd.Help()
+			}
 			text := strings.TrimSpace(strings.Join(args, " "))
 			if text == "" {
 				return fail(`Write the todo in quotes: bm todo "check migration rollback"`)
@@ -418,7 +405,7 @@ func viewCmd(out io.Writer) *cobra.Command {
 	var full, reverse, todos, asJSON bool
 	c := &cobra.Command{
 		Use:  "view [branch]",
-		Args: cobra.MaximumNArgs(1),
+		Args: atMost(1, "branch"),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 			r, err := store.Open()
 			if err != nil || len(args) > 0 {
@@ -524,8 +511,18 @@ func configCmd(out io.Writer) *cobra.Command {
 		Use:  "config date on|off",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				if store.DatesOn() {
+					fmt.Fprintln(out, "date  on   new entries start with the date and time")
+					fmt.Fprintln(out, "  Turn it off: bm config date off")
+				} else {
+					fmt.Fprintln(out, "date  off  new entries have no date")
+					fmt.Fprintln(out, "  Turn it on: bm config date on")
+				}
+				return nil
+			}
 			if len(args) != 2 || args[0] != "date" {
-				return fail("Usage: bm config date on|off")
+				return fail("The one setting is date: bm config date on, or bm config date off")
 			}
 			var on bool
 			switch strings.ToLower(args[1]) {
@@ -551,7 +548,7 @@ func configCmd(out io.Writer) *cobra.Command {
 func trackCmd(out io.Writer) *cobra.Command {
 	return &cobra.Command{
 		Use:  "track",
-		Args: cobra.NoArgs,
+		Args: atMost(0, ""),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := open()
 			if err != nil {
@@ -581,7 +578,7 @@ func dropNotice(ns []string, prefix string) []string {
 func untrackCmd(out io.Writer) *cobra.Command {
 	return &cobra.Command{
 		Use:  "untrack",
-		Args: cobra.NoArgs,
+		Args: atMost(0, ""),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := store.Open()
 			if err != nil {
@@ -607,40 +604,85 @@ func untrackCmd(out io.Writer) *cobra.Command {
 }
 
 func skillCmd(out io.Writer) *cobra.Command {
-	return &cobra.Command{
-		Use:  "skill add|remove",
+	var asJSON bool
+	c := &cobra.Command{
+		Use:  "skill [add|remove]",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return skillStatus(out, asJSON)
+			}
 			if len(args) != 1 {
-				return fail("Usage: bm skill add | bm skill remove")
+				return fail("Use one of: bm skill, bm skill add, bm skill remove")
 			}
 			switch args[0] {
 			case "add":
-				locs, rules, err := skill.Add()
-				if err != nil {
+				if _, _, err := skill.Add(); err != nil {
 					return err
 				}
-				fmt.Fprintln(out, "✓ AI coding agents will now read this branch's memory and note their decisions with bm.")
-				for _, l := range locs {
-					fmt.Fprintf(out, "  %s: %s\n", l.Agents, l.Dir)
-				}
-				fmt.Fprintln(out, "  Instructions that load in every session were added to:")
-				for _, l := range rules {
-					fmt.Fprintf(out, "    %s: %s\n", l.Agents, l.Dir)
-				}
-				fmt.Fprintln(out, "  Start a new agent session to pick it up.")
+				fmt.Fprintln(out, "✓ Your AI coding agents will now read a branch's notes and add their own.")
+				printSkillFiles(out)
+				fmt.Fprintln(out, "  Open a new agent session for it to take effect. Undo: bm skill remove")
 			case "remove":
 				if !skill.Installed() {
-					fmt.Fprintln(out, "The skill isn't installed. Nothing to remove.")
+					fmt.Fprintln(out, "AI agents aren't set up to use bm. Nothing to remove.")
 					return nil
 				}
 				if err := skill.Remove(); err != nil {
 					return err
 				}
-				fmt.Fprintln(out, "✓ Skill and instructions removed.")
+				fmt.Fprintln(out, "✓ Removed. AI agents no longer read or write notes.")
 			default:
-				return fail("Usage: bm skill add | bm skill remove")
+				return fail("Use one of: bm skill, bm skill add, bm skill remove")
 			}
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&asJSON, "json", false, "machine-readable output for editors and scripts")
+	return c
+}
+
+func skillStatus(out io.Writer, asJSON bool) error {
+	if asJSON {
+		files := skill.Files()
+		if files == nil {
+			files = []string{}
+		}
+		return writeJSON(out, map[string]any{"installed": skill.Installed(), "files": files})
+	}
+	if !skill.Installed() {
+		fmt.Fprintln(out, "AI agents aren't set up to use bm on this machine.")
+		fmt.Fprintln(out, "  Set them up: bm skill add")
+		return nil
+	}
+	fmt.Fprintln(out, "✓ AI coding agents read a branch's notes and add their own.")
+	printSkillFiles(out)
+	fmt.Fprintln(out, "  Turn it off: bm skill remove")
+	return nil
+}
+
+// printSkillFiles shows every file bm wrote outside the repo, people want
+// to know what changed in their home folder.
+func printSkillFiles(out io.Writer) {
+	home, _ := os.UserHomeDir()
+	for i, f := range skill.Files() {
+		label := strings.Repeat(" ", len("  Set up in"))
+		if i == 0 {
+			label = "  Set up in"
+		}
+		if home != "" && strings.HasPrefix(f, home+string(filepath.Separator)) {
+			f = "~" + f[len(home):]
+		}
+		fmt.Fprintf(out, "%s %s\n", label, f)
+	}
+}
+
+func versionCmd(out io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:  "version",
+		Args: atMost(0, ""),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			fmt.Fprintln(out, "bm version "+Version)
 			return nil
 		},
 	}
@@ -650,7 +692,7 @@ func uninstallCmd(out io.Writer) *cobra.Command {
 	var deleteNotes bool
 	c := &cobra.Command{
 		Use:  "uninstall [--delete-notes]",
-		Args: cobra.NoArgs,
+		Args: atMost(0, ""),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := store.Open()
 			if err != nil {

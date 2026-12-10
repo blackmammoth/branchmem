@@ -27,7 +27,7 @@ func prCmd(out io.Writer) *cobra.Command {
 	var update bool
 	c := &cobra.Command{
 		Use:  "pr [branch] [--update]",
-		Args: cobra.MaximumNArgs(1),
+		Args: atMost(1, "branch"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := open()
 			if err != nil {

@@ -73,6 +73,23 @@ func Installed() bool {
 	return false
 }
 
+// Files lists what Add left on this machine: the skill folders first, then
+// the instruction files that have our block in them.
+func Files() []string {
+	var files []string
+	if locs, err := Locations(); err == nil {
+		for _, l := range locs {
+			if _, err := os.Stat(filepath.Join(l.Dir, "SKILL.md")); err == nil {
+				files = append(files, l.Dir)
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, ruleFilesWithBlock(home)...)
+	}
+	return files
+}
+
 func Remove() error {
 	if home, err := os.UserHomeDir(); err == nil {
 		removeRules(home)

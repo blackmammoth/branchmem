@@ -80,14 +80,18 @@ func removeRules(home string) (found bool) {
 	return found
 }
 
-func rulesInstalled(home string) bool {
+func rulesInstalled(home string) bool { return len(ruleFilesWithBlock(home)) > 0 }
+
+func ruleFilesWithBlock(home string) []string {
+	var files []string
 	for _, rf := range ruleFiles {
-		data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(rf.dir), rf.file))
+		file := filepath.Join(home, filepath.FromSlash(rf.dir), rf.file)
+		data, err := os.ReadFile(file)
 		if err == nil && strings.Contains(string(data), rulesBegin) {
-			return true
+			files = append(files, file)
 		}
 	}
-	return false
+	return files
 }
 
 func withRules(text string) string {

@@ -23,7 +23,7 @@ const NotesBranch = "branchmem"
 const KeepRef = "refs/branchmem/keep"
 
 var (
-	ErrNotRepo       = errors.New("Not inside a git repository.")
+	ErrNotRepo       = errors.New("Not inside a git repository. cd into one first, or start one with git init.")
 	ErrDetached      = errors.New("You're not on a branch. Switch to one first: git switch <branch>")
 	ErrOnNotesBranch = errors.New("You're on the branchmem notes branch. Switch back to your code first: git switch -")
 )

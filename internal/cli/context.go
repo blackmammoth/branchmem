@@ -18,7 +18,7 @@ func contextCmd(out io.Writer) *cobra.Command {
 	var all bool
 	c := &cobra.Command{
 		Use:  "context [branch]",
-		Args: cobra.MaximumNArgs(1),
+		Args: atMost(1, "branch"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := open()
 			if err != nil {

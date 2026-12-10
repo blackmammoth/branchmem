@@ -150,11 +150,49 @@ func TestUsage(t *testing.T) {
 	e.dir = e.home
 	out := e.bm()
 	mustContain(t, out, `bm note "text"`)
-	mustContain(t, out, "Commits and stashes are added automatically.")
+	mustContain(t, out, "Commits and stashes are logged on their own.")
+	mustContain(t, out, "More about a command: bm <command> -h")
 	if e.bm("help") != out || e.bm("--help") != out {
 		t.Fatal("bm help should print the same usage")
 	}
-	mustContain(t, e.bmFail("frobnicate"), `✗ Unknown command "frobnicate"`)
+	mustContain(t, e.bmFail("frobnicate"), `✗ Unknown command "frobnicate". Run bm to see all commands.`)
+	mustContain(t, e.bmFail("veiw"), `✗ Unknown command "veiw". Did you mean bm view?`)
+	mustContain(t, e.bm("version"), "bm version ")
+}
+
+// Every command has its own short help, and asking for it never has side
+// effects. "bm note --help" used to save "--help" as a note.
+func TestCommandHelp(t *testing.T) {
+	e := newEnv(t)
+	e.repo("app")
+	for _, name := range []string{"note", "todo", "attach", "view", "search", "pr", "context", "skill", "track", "config", "uninstall"} {
+		want := "bm " + name + " - "
+		for _, args := range [][]string{{name, "--help"}, {name, "-h"}, {"help", name}} {
+			out := e.bm(args...)
+			if !strings.HasPrefix(out, want) {
+				t.Fatalf("bm %s should start with %q, got:\n%s", strings.Join(args, " "), want, out)
+			}
+		}
+	}
+	mustContain(t, e.bm("untrack", "-h"), "bm untrack            stop doing that")
+	mustContain(t, e.bm("view", "-h"), "-r, --reverse")
+	if _, err := os.Stat(filepath.Join(e.dir, ".git", "branchmem", "notes")); err == nil {
+		t.Fatal("asking for help should not write notes")
+	}
+
+	mustContain(t, e.bmFail("view", "--bogus"), "✗ Unknown flag: --bogus. See: bm view -h")
+	mustContain(t, e.bmFail("view", "a", "b"), "✗ bm view takes only one branch. See: bm view -h")
+	mustContain(t, e.bmFail("track", "now"), "✗ bm track takes nothing after it. See: bm track -h")
+}
+
+func TestConfigShowsTheSetting(t *testing.T) {
+	e := newEnv(t)
+	e.repo("app")
+	mustContain(t, e.bm("config"), "date  on ")
+	mustContain(t, e.bm("config"), "Turn it off: bm config date off")
+	e.bm("config", "date", "off")
+	mustContain(t, e.bm("config"), "date  off ")
+	mustContain(t, e.bmFail("config", "x"), "bm config date on, or bm config date off")
 }
 
 func TestNotRepo(t *testing.T) {
@@ -463,11 +501,24 @@ func TestSkill(t *testing.T) {
 	os.WriteFile(codex, []byte("# My rules\n\nUse tabs.\n"), 0o644)
 	claude := filepath.Join(e.home, ".claude", "CLAUDE.md")
 
+	mustContain(t, e.bm("skill"), "AI agents aren't set up to use bm on this machine.")
+	mustContain(t, e.bm("skill", "--json"), `"installed": false`)
+	mustContain(t, e.bm("skill", "--json"), `"files": []`)
+
 	out := e.bm("skill", "add")
-	mustContain(t, out, "✓ AI coding agents will now read this branch's memory")
-	mustContain(t, out, "Claude Code: "+claude)
-	mustContain(t, out, "Codex: "+codex)
+	mustContain(t, out, "✓ Your AI coding agents will now read a branch's notes and add their own.")
+	// every file it wrote, with the home folder shortened
+	mustContain(t, out, "Set up in "+filepath.Join("~", ".claude", "skills", "branchmem"))
+	mustContain(t, out, filepath.Join("~", ".agents", "skills", "branchmem"))
+	mustContain(t, out, filepath.Join("~", ".claude", "CLAUDE.md"))
+	mustContain(t, out, filepath.Join("~", ".codex", "AGENTS.md"))
+	mustContain(t, out, "Undo: bm skill remove")
 	mustNotContain(t, out, "GEMINI.md")
+	status := e.bm("skill")
+	mustContain(t, status, "✓ AI coding agents read a branch's notes and add their own.")
+	mustContain(t, status, filepath.Join("~", ".codex", "AGENTS.md"))
+	mustContain(t, status, "Turn it off: bm skill remove")
+	mustContain(t, e.bm("skill", "--json"), `"installed": true`)
 	if _, err := os.Stat(filepath.Join(e.home, ".gemini")); err == nil {
 		t.Fatal("made a folder for an agent that isn't installed")
 	}
@@ -487,8 +538,6 @@ func TestSkill(t *testing.T) {
 	if strings.Count(string(data), "branchmem:start") != 1 {
 		t.Fatalf("block added twice:\n%s", data)
 	}
-	mustContain(t, out, "Claude Code: "+filepath.Join(e.home, ".claude", "skills", "branchmem"))
-	mustContain(t, out, "Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and others: "+filepath.Join(e.home, ".agents", "skills", "branchmem"))
 	for _, dir := range []string{".claude", ".agents"} {
 		data, err := os.ReadFile(filepath.Join(e.home, dir, "skills", "branchmem", "SKILL.md"))
 		if err != nil {
@@ -498,8 +547,9 @@ func TestSkill(t *testing.T) {
 		mustContain(t, string(data), "LLM=1 bm note")
 		mustContain(t, string(data), "$env:LLM=1; bm note")
 	}
-	mustContain(t, e.bm("skill", "remove"), "✓ Skill and instructions removed.")
-	mustContain(t, e.bm("skill", "remove"), "isn't installed")
+	mustContain(t, e.bm("skill", "remove"), "✓ Removed. AI agents no longer read or write notes.")
+	mustContain(t, e.bm("skill", "remove"), "Nothing to remove.")
+	mustContain(t, e.bmFail("skill", "nope"), "Use one of: bm skill, bm skill add, bm skill remove")
 	if data, _ := os.ReadFile(codex); string(data) != "# My rules\n\nUse tabs.\n" {
 		t.Fatalf("the user's own instructions should be back as they were: %q", data)
 	}
