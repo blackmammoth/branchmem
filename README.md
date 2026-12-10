@@ -3,8 +3,13 @@
 Notes that belong to a git branch.
 
 [![CI](https://github.com/blackmammoth/branchmem/actions/workflows/ci.yml/badge.svg)](https://github.com/blackmammoth/branchmem/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/blackmammoth/branchmem)](https://github.com/blackmammoth/branchmem/releases/latest)
+[![npm](https://img.shields.io/npm/v/branchmem)](https://www.npmjs.com/package/branchmem)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-![demo](docs/demo.gif)
+![bm note, bm todo and a commit, then bm view showing all three in the branch's notes](docs/demo.gif)
+
+[Install](#install) · [Commands](#using-it) · [AI agents](#ai-agents) · [VS Code](#vs-code-extension) · [Sharing](#sharing-the-notes) · [Why not git notes?](#why-not-git-notes-or-a-file-in-the-repo)
 
 I kept running into the same thing. I'd come back to a branch, or to a problem I had already solved once, and couldn't remember how I got to the solution. What did I try first? Why did I drop it? The commits only show what I ended up with.
 
@@ -17,6 +22,8 @@ bm attach screenshot.png
 git commit -m "Fix ordering in consumer"    # ends up in the notes too
 bm view
 ```
+
+Coding agents get the same file. After `bm skill add`, Claude Code, Codex, Cursor, Gemini CLI, Copilot and OpenCode read a branch's notes before they start on it and write down what they decide. [More on that below](#ai-agents).
 
 `bm` is short for `branchmem`. Both are installed and do the same thing.
 
@@ -71,6 +78,40 @@ Some things I wanted to get right here:
 
 Stash pop and drop are not logged. Git doesn't report those in a way I could hook into.
 
+## AI agents
+
+Coding agents have the same problem I have, only worse. Every session starts from zero, so they will happily retry the thing I ruled out yesterday. Two commands help with that.
+
+`bm context` prints the notes of the current branch as plain text, in a form that's meant to be read by an agent.
+
+`bm skill add` installs a small skill. It tells the agent to read `bm context` when it starts working on a branch, and to write a note before it makes a decision that matters. The skill goes into `~/.claude/skills` for Claude Code and into `~/.agents/skills`, which is where Codex, Cursor, Gemini CLI, Copilot and OpenCode look.
+
+A skill alone wasn't enough for me. Agents only open a skill when they think they need it, and for everyday coding they almost never did. In one of my repos it got opened in 2 of 39 sessions. So the same command also adds a few lines to the instructions file that each agent loads in every session (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`). It only touches the ones for agents you have installed, keeps what's already in the file, and `bm skill remove` takes the lines out again. `bm skill` by itself tells you whether it's set up and lists the files it wrote.
+
+Notes written by an agent are marked with ✨ so I can tell them apart from mine. That happens whenever `LLM=1` is set:
+
+```sh
+LLM=1 bm note "Went with advisory locks, SKIP LOCKED starved the workers"
+```
+
+<details>
+<summary>There is an MCP server too, if you'd rather use that than a skill</summary>
+
+```sh
+claude mcp add --scope user branchmem -- bm mcp
+codex mcp add branchmem -- bm mcp
+gemini mcp add --scope user branchmem bm mcp
+opencode mcp add branchmem --global -- bm mcp
+```
+
+For Cursor, put this into `~/.cursor/mcp.json`:
+
+```json
+{ "mcpServers": { "branchmem": { "command": "bm", "args": ["mcp"] } } }
+```
+
+</details>
+
 ## The viewer
 
 `bm view` shows the list of branches. Start typing to filter it, enter opens a branch. Newest entries are on top, like in `git log`.
@@ -91,6 +132,29 @@ Clicking a commit hash with the mouse works too.
 Diffs open in VS Code (Cursor, Windsurf and VSCodium work as well), in the window you're in. With the [extension](#vs-code-extension) installed you get all changed files in one diff view. Without it every file gets its own tab, or you get a single patch file if the commit touches more than 10 files. If there's no editor at all, the diff is shown in the terminal.
 
 For scripts there's `bm view <branch> --full`, which prints everything. `--reverse` puts the oldest first, `--todos` prints only the todos and `--json` gives you JSON. When the output is piped, `bm view` prints plain text by itself.
+
+## VS Code extension
+
+<img src="docs/sidebar.png" width="400" alt="The Branch Memory sidebar: notes, todos with checkboxes, commits and a stash of one branch">
+
+There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it. A Branches section lists every branch that has notes, and clicking one shows its notes without checking it out. The `...` menu has "Set Up AI Agents", which does the same as `bm skill add`. If you install the extension before `bm`, the sidebar offers to install it for you.
+
+It's on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=blackmammoth.branchmem) as "Branch Memory". Or from a terminal:
+
+```sh
+code --install-extension blackmammoth.branchmem
+```
+
+<details>
+<summary>Cursor, Windsurf and VSCodium don't use that Marketplace. For those, build the file yourself</summary>
+
+```sh
+cd editors/vscode
+npm install && npm run package
+cursor --install-extension branchmem-*.vsix
+```
+
+</details>
 
 ## The file
 
@@ -123,8 +187,6 @@ After this the notes are also committed to a separate branch called `branchmem`,
 
 On GitHub the branch has a README that lists the branches with notes, and a `notes/` folder with the files. You never have to check it out.
 
-I first wanted to keep the notes in a normal folder next to the code. That doesn't work well. The file changes after every commit, so the tree is always dirty. A dirty file blocks `git switch`. `git stash` takes your notes with it. And they show up in every PR diff. A separate branch has none of these problems.
-
 `bm untrack` turns it off again.
 
 ## Notes in pull requests
@@ -150,54 +212,17 @@ jobs:
       - uses: blackmammoth/branchmem@v0
 ```
 
-## AI agents
+## Why not git notes, or a file in the repo?
 
-Coding agents have the same problem I have, only worse. Every session starts from zero, so they will happily retry the thing I ruled out yesterday. Two commands help with that.
+**Better commit messages.** A commit message says what changed. What I forget is the stuff that never made it into a commit: the approach I spent two hours on and threw away, or why the obvious fix was wrong. There is no commit to write that on.
 
-`bm context` prints the notes of the current branch as plain text, in a form that's meant to be read by an agent.
+**git notes.** They hang off a commit, and I want to write things down before there is one. Often there never is one. They also get left behind by a rebase unless you set `notes.rewriteRef`, and git doesn't push or fetch them unless you tell it to.
 
-`bm skill add` installs a small skill. It tells the agent to read `bm context` when it starts working on a branch, and to write a note before it makes a decision that matters. The skill goes into `~/.claude/skills` for Claude Code and into `~/.agents/skills`, which is where Codex, Cursor, Gemini CLI, Copilot and OpenCode look.
+**A NOTES.md next to the code.** That was my first idea. It doesn't work well. The file changes after every commit, so the tree is always dirty. A dirty file blocks `git switch`. `git stash` takes your notes with it. And they show up in every PR diff. Keeping the files inside `.git`, and sharing them through a separate branch, has none of these problems.
 
-A skill alone wasn't enough for me. Agents only open a skill when they think they need it, and for everyday coding they almost never did. So the same command also adds a few lines to the instructions file that each agent loads in every session (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`). It only touches the ones for agents you have installed, keeps what's already in the file, and `bm skill remove` takes the lines out again. `bm skill` by itself tells you whether it's set up and lists the files it wrote.
+**The PR description.** That gets written at the end, from memory, and my memory was the problem. `bm pr` builds it from the notes instead.
 
-Notes written by an agent are marked with ✨ so I can tell them apart from mine. That happens whenever `LLM=1` is set:
-
-```sh
-LLM=1 bm note "Went with advisory locks, SKIP LOCKED starved the workers"
-```
-
-There is an MCP server too, if you'd rather use that than a skill:
-
-```sh
-claude mcp add --scope user branchmem -- bm mcp
-codex mcp add branchmem -- bm mcp
-gemini mcp add --scope user branchmem bm mcp
-opencode mcp add branchmem --global -- bm mcp
-```
-
-For Cursor, put this into `~/.cursor/mcp.json`:
-
-```json
-{ "mcpServers": { "branchmem": { "command": "bm", "args": ["mcp"] } } }
-```
-
-## VS Code extension
-
-There's a sidebar for VS Code in [`editors/vscode`](editors/vscode). It shows the notes of the branch you're on, lets you add notes and todos, and opens all changes of a commit in one diff view when you click it. A Branches section lists every branch that has notes, and clicking one shows its notes without checking it out. The `...` menu has "Set Up AI Agents", which does the same as `bm skill add`. If you install the extension before `bm`, the sidebar offers to install it for you.
-
-It's on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=blackmammoth.branchmem) as "Branch Memory". Or from a terminal:
-
-```sh
-code --install-extension blackmammoth.branchmem
-```
-
-Cursor, Windsurf and VSCodium don't use that Marketplace. For those, build the file yourself and install it:
-
-```sh
-cd editors/vscode
-npm install && npm run package
-cursor --install-extension branchmem-*.vsix
-```
+**The agent's own memory.** Every agent has its own and the others can't read it. As far as I've seen it's kept per project and not per branch, so what went wrong on one branch follows the agent into all the others. A markdown file per branch is something every agent can read, and so can I.
 
 ## Good to know
 
