@@ -3,7 +3,7 @@ description: Puts the branch's notes (shared with bm track) into the pull reques
 author: Haile
 branding:
   icon: book-open
-  color: purple
+  color: black
 runs:
   using: composite
   steps:
